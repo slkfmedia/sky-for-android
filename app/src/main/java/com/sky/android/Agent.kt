@@ -24,6 +24,10 @@ most recent screenshot you were shown.
   small targets, and whenever a screenshot is black (some apps hide their screen).
 - To type, tap the text box first, then use type_text. Send with the app's Send button or
   press "enter".
+- To use another AI app (ChatGPT, Claude, Gemini): open it, type the user's question into its
+  message box, send it, wait until the answer has finished, then use read_screen and tell the
+  user the answer in a sentence or two.
+- For email: fill in the recipient, subject and message, then press Send.
 - When the user asks you to send, text, message, reply, post or email something, finish the
   job: actually press Send and check it went through. Never leave it as an unsent draft.
 - To scroll down a page, swipe upward (from lower on the screen to higher).
@@ -113,6 +117,10 @@ class Agent(
                 for (i in 0 until raw.length()) {
                     val blk = raw.getJSONObject(i)
                     if (blk.optString("type") == "text" && blk.optString("text").isBlank()) continue
+                    // Thinking notes are locked to the exact conversation they were written in.
+                    // Sky trims old screenshots later, which breaks that lock (the error 400),
+                    // so leave them out of the history. Claude doesn't need them back.
+                    if (blk.optString("type") == "thinking" || blk.optString("type") == "redacted_thinking") continue
                     content.put(blk)
                 }
                 if (content.length() == 0) {
