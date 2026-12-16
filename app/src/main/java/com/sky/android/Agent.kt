@@ -98,7 +98,18 @@ class Agent(
                 if (stop) return Pair("Stopped.", false)
                 ui.setStatus("Thinking")
                 val resp = call(system, messages)
-                val content = resp.getJSONArray("content")
+                val raw = resp.getJSONArray("content")
+                // Empty text pieces get rejected if sent back to Claude (the "error 400"), so drop them.
+                val content = JSONArray()
+                for (i in 0 until raw.length()) {
+                    val blk = raw.getJSONObject(i)
+                    if (blk.optString("type") == "text" && blk.optString("text").isBlank()) continue
+                    content.put(blk)
+                }
+                if (content.length() == 0) {
+                    finished = true
+                    break
+                }
                 messages.put(JSONObject().put("role", "assistant").put("content", content))
                 val results = JSONArray()
                 for (i in 0 until content.length()) {
@@ -123,7 +134,29 @@ class Agent(
         }
     }
 
+    /** Ask Claude, retrying on busy/temporary errors so one hiccup doesn't fail the task. */
     private fun call(system: String, messages: JSONArray): JSONObject {
+        var wait = 2000L
+        repeat(4) { attempt ->
+            try {
+                return callOnce(system, messages)
+            } catch (e: ApiError) {
+                val temporary = e.code == 429 || e.code >= 500
+                if (!temporary || attempt == 3 || stop) throw RuntimeException(e.message)
+                Thread.sleep(wait)
+                wait *= 2
+            } catch (e: java.io.IOException) {
+                if (attempt == 3 || stop) throw RuntimeException("I couldn't reach Claude. Check your internet.")
+                Thread.sleep(wait)
+                wait *= 2
+            }
+        }
+        throw RuntimeException("Claude couldn't answer.")
+    }
+
+    private class ApiError(val code: Int, message: String) : Exception(message)
+
+    private fun callOnce(system: String, messages: JSONArray): JSONObject {
         val conn = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
@@ -144,7 +177,18 @@ class Agent(
             val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (code == 401) throw RuntimeException("Your API key didn't work. Open the Sky app and paste it again.")
-            if (code !in 200..299) throw RuntimeException("Claude couldn't answer (error $code). Try again in a moment.")
+            if (code !in 200..299) {
+                val reason = try {
+                    JSONObject(text).getJSONObject("error").optString("message")
+                } catch (_: Exception) { "" }
+                val friendly = when {
+                    reason.contains("credit balance", true) ->
+                        "Your Anthropic account is out of credit. Add some in the console's Billing page."
+                    reason.isNotBlank() -> "Claude couldn't answer: $reason"
+                    else -> "Claude couldn't answer (error $code)."
+                }
+                throw ApiError(code, friendly)
+            }
             return JSONObject(text)
         } finally {
             conn.disconnect()
