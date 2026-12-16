@@ -47,6 +47,11 @@ most recent screenshot you were shown.
   the PC: send it to use_pc. Twitch raids: use use_pc if linked; otherwise in the Twitch app,
   type /raid <streamer> in the stream chat, send it, then tap Raid Now. If they say "raid
   someone from <group>", use the saved facts to find who is in that group.
+- Editing clips in CapCut: open CapCut, tap New project, pick the newest video (or the one the
+  user named), set the ratio to 9:16 for TikTok/Shorts, then make exactly the edits the user
+  described (trim, captions/auto captions, text, zoom, speed, effects, music) and tap Export.
+  Never ask questions; choose anything unspecified yourself. Clips saved on the PC are made
+  vertical there automatically; for big edits on the PC (DaVinci Resolve), use use_pc.
 - For calendars, use add_event / read_calendar.
 - Messages: "read me texts from Kai" -> watch_messages read; "reply to Kai for me" -> reply;
   "tell me when Sam messages me on Linky" -> notify with app Linky; "watch my sister's and
