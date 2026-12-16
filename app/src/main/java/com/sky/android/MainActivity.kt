@@ -27,6 +27,11 @@ class MainActivity : Activity() {
     private lateinit var micStatus: TextView
     private lateinit var linkStatus: TextView
     private lateinit var errorText: TextView
+    private lateinit var voiceStatus: TextView
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val ticker = object : Runnable {
+        override fun run() { refresh(); main.postDelayed(this, 2000) }
+    }
 
     private fun px(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -86,6 +91,15 @@ class MainActivity : Activity() {
         })
         micStatus = label("", 13f, C.MUTED)
         col.addView(micStatus)
+        voiceStatus = label("", 13f, C.MUTED)
+        col.addView(voiceStatus)
+        col.addView(button("Turn Sky's listening back on") {
+            prefs.edit().putBoolean(Prefs.ASLEEP, false).putBoolean(Prefs.WAKE, true).apply()
+            SkyService.instance?.bubbleView?.setAsleep(false, quiet = true)
+            VoiceService.start(this)
+            Toast.makeText(this, "Listening again", Toast.LENGTH_SHORT).show()
+            main.postDelayed({ refresh() }, 800)
+        })
         col.addView(Switch(this).apply {
             text = "Listen for “Sky” (hands-free). It only reacts after you say its name."
             setTextColor(C.TEXT)
@@ -158,6 +172,12 @@ class MainActivity : Activity() {
         super.onResume()
         refresh()
         startVoiceIfWanted()
+        main.postDelayed(ticker, 2000)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        main.removeCallbacks(ticker)
     }
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
@@ -172,6 +192,15 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
+        val p = Prefs.of(this)
+        voiceStatus.text = "Voice: " + when {
+            !p.getBoolean(Prefs.WAKE, true) -> "off (the switch below is off)"
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
+                "needs the microphone. Tap Allow microphone."
+            p.getBoolean(Prefs.ASLEEP, false) -> "off because you said \u201CSky, turn off\u201D. Tap the button below or tap the wave."
+            VoiceService.instance == null -> "not running. Tap the button below."
+            else -> VoiceService.instance!!.state
+        }
         val err = Prefs.of(this).getString(Prefs.LAST_ERROR, "").orEmpty()
         errorText.text = err.ifBlank { "No problems so far." }
         val hasKey = !Prefs.of(this).getString(Prefs.KEY, "").isNullOrBlank()

@@ -302,12 +302,12 @@ class Bubble(private val svc: SkyService) {
     fun submitVoice(text: String) = submit(text, true)
 
     /** "Sky, turn off" / "Sky, turn on". While off, it ignores everything else. */
-    fun setAsleep(off: Boolean) {
+    fun setAsleep(off: Boolean, quiet: Boolean = false) {
         mini.asleep = off
         Prefs.of(svc).edit().putBoolean(Prefs.ASLEEP, off).apply()
         if (off) collapse()
-        tts?.speak(if (off) "Okay, I'm off. Say Sky, turn on when you need me."
-                   else "I'm back on.", TextToSpeech.QUEUE_FLUSH, null, "sky")
+        if (!quiet) say(if (off) "Okay, I'm off. Say Sky, turn on, or tap me, when you need me."
+                        else "I'm back on.")
     }
 
     val asleep: Boolean get() = mini.asleep

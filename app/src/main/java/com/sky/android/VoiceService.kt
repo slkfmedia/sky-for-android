@@ -58,6 +58,9 @@ class VoiceService : Service() {
 
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var running = false
+    /** What the listener is doing right now, shown in the Sky app. */
+    @Volatile var state = "Starting…"
+        private set
     @Volatile var listening = false
         private set
     private val heard = StringBuilder()
@@ -162,6 +165,7 @@ class VoiceService : Service() {
     private fun loadModel(): Model {
         val dir = File(filesDir, MODEL_NAME)
         if (!File(dir, "conf").exists()) {
+            state = "Downloading the voice file (one time, about a minute)…"
             note("Setting up voice (one time, about a minute)…")
             val zip = File(cacheDir, "voice.zip")
             val conn = URL(MODEL_URL).openConnection() as HttpURLConnection
@@ -193,6 +197,7 @@ class VoiceService : Service() {
         val model = try {
             loadModel()
         } catch (e: Exception) {
+            state = "Voice setup failed: ${e.message}. Check your internet and reopen the Sky app."
             note("Voice setup failed. Check your internet and reopen the Sky app.")
             running = false
             stopSelf()
@@ -205,6 +210,7 @@ class VoiceService : Service() {
             AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
         val rec = Recognizer(model, rate.toFloat())
         val buf = ShortArray(2048)
+        state = "Listening for “Sky”"
         val audio = getSystemService(AudioManager::class.java)
         var micOpen = false
         try {
@@ -219,6 +225,7 @@ class VoiceService : Service() {
                         micOpen = false
                         listening = false
                         rec.reset()
+                        state = "Paused: a call or another app is using the microphone"
                         main.post { bubble()?.setPaused(true) }
                     }
                     Thread.sleep(1000)
@@ -228,6 +235,7 @@ class VoiceService : Service() {
                     mic.startRecording()
                     micOpen = true
                     rec.reset()
+                    state = "Listening for “Sky”"
                     main.post { bubble()?.setPaused(false) }
                 }
                 val n = mic.read(buf, 0, buf.size)
@@ -270,7 +278,8 @@ class VoiceService : Service() {
         val at = words.indexOfFirst { it in WAKE }
         val said = words.joinToString(" ")
         val wantsOff = at >= 0 && OFF.any { said.contains(it) }
-        val wantsOn = at >= 0 && ON.any { said.contains(it) }
+        val wantsOn = at >= 0 && (ON.any { said.contains(it) } ||
+            words.drop(at + 1).any { it == "on" || it == "up" || it == "back" })
         if (b.asleep) {                            // while off, only "Sky, turn on"
             if (wantsOn) {
                 listening = false
