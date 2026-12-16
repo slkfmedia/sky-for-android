@@ -13,6 +13,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
 import android.text.method.ScrollingMovementMethod
 import android.view.Gravity
@@ -66,6 +67,8 @@ class Bubble(private val svc: SkyService) {
 
     @Volatile var busy = false
         private set
+    @Volatile var speaking = false
+        private set
     private var agent: Agent? = null
     private var tts: TextToSpeech? = null
     private var recognizer: SpeechRecognizer? = null
@@ -110,24 +113,32 @@ class Bubble(private val svc: SkyService) {
         })
         for (b in listOf(keyboard, mic, send, stopBtn, close)) pill.addView(b)
 
-        keyboard.setOnClickListener { showInput() }
-        mic.setOnClickListener { listen() }
-        send.setOnClickListener { submit(input.text.toString(), false) }
-        stopBtn.setOnClickListener {
-            agent?.stop = true
-            setStatus("Stopping")
-        }
-        close.setOnClickListener {
+        onTap(keyboard) { showInput() }
+        onTap(mic) { listen() }
+        onTap(send) { submit(input.text.toString(), false) }
+        onTap(stopBtn) { stopTask() }
+        onTap(close) {
             recognizer?.cancel()
+            VoiceService.instance?.cancelListening()
             collapse()
         }
-        status.setOnClickListener { if (!busy) listen() }
+        onTap(status) { if (!busy) listen() }
+        onTap(orb) { if (!busy) listen() }
 
         root.addView(mini, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         root.addView(pill, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         mini.setOnTouchListener(DragListener())
 
-        tts = TextToSpeech(svc) { }
+        tts = TextToSpeech(svc) { }.apply {
+            setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) { speaking = true }
+                override fun onDone(utteranceId: String?) {
+                    main.postDelayed({ speaking = false }, 400)
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) { speaking = false }
+            })
+        }
         miniY = screenH() / 3
         wm.addView(root, params)
         collapse()
@@ -218,9 +229,59 @@ class Bubble(private val svc: SkyService) {
             .hideSoftInputFromWindow(input.windowToken, 0)
     }
 
+    /**
+     * Taps are handled directly on touch-up, so they work even when the bubble's
+     * window doesn't have focus.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun onTap(v: View, action: () -> Unit) {
+        v.isClickable = true
+        v.setOnTouchListener { view, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { view.alpha = 0.5f; true }
+                MotionEvent.ACTION_UP -> {
+                    view.alpha = 1f
+                    if (e.x >= 0 && e.y >= 0 && e.x <= view.width && e.y <= view.height) action()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> { view.alpha = 1f; true }
+                else -> true
+            }
+        }
+    }
+
+    // ----- called by the always-on "Sky" listener -----
+    fun voiceStatus(text: String) {
+        if (busy) return
+        main.removeCallbacks(autoCollapse)
+        hideKeyboard()
+        expand(false)
+        orb.busy = true
+        showText(text)
+        buttons(keyboard, close)
+    }
+
+    fun voiceIdle() {
+        if (busy) return
+        orb.busy = false
+        collapse()
+    }
+
+    fun submitVoice(text: String) = submit(text, true)
+
+    fun stopTask() {
+        agent?.stop = true
+        setStatus("Stopping")
+    }
+
     // ----- talking -----
     private fun listen() {
         main.removeCallbacks(autoCollapse)
+        VoiceService.instance?.let {
+            tts?.stop()
+            it.listenNow()          // the always-on listener takes it from here
+            return
+        }
         val allowed = svc.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         if (!allowed || !SpeechRecognizer.isRecognitionAvailable(svc)) {
@@ -252,8 +313,14 @@ class Bubble(private val svc: SkyService) {
 
                 override fun onError(error: Int) {
                     orb.busy = false
-                    if (error == SpeechRecognizer.ERROR_CLIENT) return   // cancelled on purpose
-                    showReply("I didn't catch that. Tap me and try again.", false)
+                    showReply(when (error) {
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                            "I'm not allowed to use the microphone. Open the Sky app and allow it."
+                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                            "I didn't catch that. Tap me and try again."
+                        else -> "The microphone isn't available right now (code $error). " +
+                            "Open the Sky app and turn on “Listen for Sky”."
+                    }, false)
                 }
 
                 override fun onReadyForSpeech(params: Bundle?) {}

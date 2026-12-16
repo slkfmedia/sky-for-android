@@ -51,3 +51,9 @@ android {
         abortOnError = false
     }
 }
+
+dependencies {
+    // Offline speech recognition for the "Sky" wake word
+    implementation("com.alphacephei:vosk-android:0.3.47")
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
+}

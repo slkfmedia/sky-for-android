@@ -22,8 +22,14 @@ import kotlin.math.roundToInt
 /** The part Android runs in the background: sees the screen and taps / types for Sky. */
 class SkyService : AccessibilityService() {
 
+    companion object {
+        @Volatile var instance: SkyService? = null
+            private set
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private var bubble: Bubble? = null
+    val bubbleView: Bubble? get() = bubble
     @Volatile var link: Link? = null
         private set
     private val prefWatcher = SharedPreferences.OnSharedPreferenceChangeListener { _, k ->
@@ -33,8 +39,10 @@ class SkyService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         bubble = Bubble(this).also { it.show() }
+        instance = this
         Prefs.of(this).registerOnSharedPreferenceChangeListener(prefWatcher)
         startLink()
+        if (Prefs.of(this).getBoolean(Prefs.WAKE, true)) VoiceService.start(this)
     }
 
     /** Connect to Sky on the PC using the link code from the Sky app. */
@@ -50,6 +58,8 @@ class SkyService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        instance = null
+        VoiceService.stop(this)
         Prefs.of(this).unregisterOnSharedPreferenceChangeListener(prefWatcher)
         link?.stop()
         link = null

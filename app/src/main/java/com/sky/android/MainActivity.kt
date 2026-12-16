@@ -80,10 +80,21 @@ class MainActivity : Activity() {
         col.addView(label("Lets you tap the microphone in the bubble and just say what you want. " +
             "When you talk to it, Sky also reads its answer out loud.", 14f, C.MUTED))
         col.addView(button("Allow microphone") {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.POST_NOTIFICATIONS), 1)
         })
         micStatus = label("", 13f, C.MUTED)
         col.addView(micStatus)
+        col.addView(Switch(this).apply {
+            text = "Listen for “Sky” (hands-free). It only reacts after you say its name."
+            setTextColor(C.TEXT)
+            textSize = 15f
+            isChecked = prefs.getBoolean(Prefs.WAKE, true)
+            setOnCheckedChangeListener { _, on ->
+                prefs.edit().putBoolean(Prefs.WAKE, on).apply()
+                if (on) VoiceService.start(this@MainActivity) else VoiceService.stop(this@MainActivity)
+            }
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = px(10) })
 
         // Link to the PC
         col.addView(heading("4. Link to your PC (optional)"))
@@ -129,11 +140,18 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        startVoiceIfWanted()
     }
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, perms, results)
         refresh()
+        startVoiceIfWanted()
+    }
+
+    /** Android only lets the always-on listener start while this screen is open. */
+    private fun startVoiceIfWanted() {
+        if (Prefs.of(this).getBoolean(Prefs.WAKE, true)) VoiceService.start(this)
     }
 
     private fun refresh() {
