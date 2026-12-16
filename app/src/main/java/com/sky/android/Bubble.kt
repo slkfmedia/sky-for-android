@@ -270,21 +270,37 @@ class Bubble(private val svc: SkyService) {
     }
 
     // ----- doing the task -----
-    private fun submit(raw: String, byVoice: Boolean) {
+    /** Your PC asked the phone to do something. */
+    fun runRemote(id: String, text: String) {
+        if (busy) {
+            svc.link?.reply(id, "Sky on the phone is busy with another task. Try again in a minute.")
+            return
+        }
+        submit(text, false, id)
+    }
+
+    private fun submit(raw: String, byVoice: Boolean, remoteId: String? = null) {
         val text = raw.trim()
         if (text.isEmpty() || busy) return
         val key = Prefs.of(svc).getString(Prefs.KEY, "").orEmpty()
         if (key.isBlank()) {
+            remoteId?.let { svc.link?.reply(it, "Sky on the phone doesn't have an API key yet.") }
             showReply("Open the Sky app and paste your API key first.", false)
             return
         }
         input.setText("")
         busy = true
-        showBusy(if (byVoice) "“$text”" else "Looking at your screen…")
-        val a = Agent(svc, this, key, Prefs.of(svc).getBoolean(Prefs.AUTOPILOT, false))
+        showBusy(when {
+            remoteId != null -> "From your PC: $text"
+            byVoice -> "“$text”"
+            else -> "Looking at your screen…"
+        })
+        val a = Agent(svc, this, key, Prefs.of(svc).getBoolean(Prefs.AUTOPILOT, false),
+                      remote = remoteId != null)
         agent = a
         Thread {
             val (reply, ok) = a.run(text)
+            remoteId?.let { svc.link?.reply(it, reply) }
             main.post {
                 busy = false
                 agent = null

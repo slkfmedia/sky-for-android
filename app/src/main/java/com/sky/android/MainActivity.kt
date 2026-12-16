@@ -25,6 +25,7 @@ class MainActivity : Activity() {
     private lateinit var keyStatus: TextView
     private lateinit var a11yStatus: TextView
     private lateinit var micStatus: TextView
+    private lateinit var linkStatus: TextView
 
     private fun px(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -84,6 +85,29 @@ class MainActivity : Activity() {
         micStatus = label("", 13f, C.MUTED)
         col.addView(micStatus)
 
+        // Link to the PC
+        col.addView(heading("4. Link to your PC (optional)"))
+        col.addView(label("On your PC, open Sky's chat panel (the ☰ icon on the bubble) and " +
+            "type the Phone link code shown there. Then each one can do things on the other.",
+            14f, C.MUTED))
+        val linkBox = EditText(this).apply {
+            hint = "XXXX-XXXX-XXXX"
+            setText(prefs.getString(Prefs.LINK, ""))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            setTextColor(C.TEXT)
+            setHintTextColor(C.MUTED)
+            background = box(C.PILL)
+            setPadding(px(14), px(12), px(14), px(12))
+        }
+        col.addView(linkBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        col.addView(button("Link to PC") {
+            prefs.edit().putString(Prefs.LINK, linkBox.text.toString().trim().uppercase()).apply()
+            Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
+            refresh()
+        })
+        linkStatus = label("", 13f, C.MUTED)
+        col.addView(linkStatus)
+
         // Autopilot
         col.addView(heading("Autopilot"))
         col.addView(Switch(this).apply {
@@ -127,6 +151,11 @@ class MainActivity : Activity() {
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         micStatus.text = if (mic) "✓ Microphone allowed" else "Microphone not allowed yet"
         micStatus.setTextColor(if (mic) C.DONE else C.MUTED)
+
+        val linked = Prefs.of(this).getString(Prefs.LINK, "").orEmpty().length >= 12
+        linkStatus.text = if (linked) "✓ Linked. Try: “On my PC, open Photoshop”"
+                          else "Not linked"
+        linkStatus.setTextColor(if (linked) C.DONE else C.MUTED)
     }
 
     // ----- small UI helpers -----

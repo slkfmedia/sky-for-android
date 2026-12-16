@@ -60,15 +60,24 @@ private const val TOOLS_JSON = """[
   "input_schema":{"type":"object","properties":{"seconds":{"type":"number"}},"required":["seconds"]}}
 ]"""
 
+private const val USE_PC_JSON = """{"name":"use_pc",
+ "description":"Have Sky on the user's linked Windows PC do something on the computer (Photoshop, Illustrator, After Effects, files, PC apps). Describe the whole task in plain words. Waits for the PC to finish and returns its answer.",
+ "input_schema":{"type":"object","properties":{"task":{"type":"string"}},"required":["task"]}}"""
+
 /** Talks to Claude and carries out what it decides, one step at a time. */
 class Agent(
     private val svc: SkyService,
     private val ui: Bubble,
     private val key: String,
     private val autopilot: Boolean,
+    private val remote: Boolean,
 ) {
     @Volatile var stop = false
     private var scale = 1f
+    private val link = svc.link
+    private val tools = JSONArray(TOOLS_JSON).also {
+        if (!remote && link != null) it.put(JSONObject(USE_PC_JSON))
+    }
 
     fun run(request: String): Pair<String, Boolean> {
         var last = ""
@@ -78,7 +87,12 @@ class Agent(
                 .put(JSONObject().put("type", "text").put("text", request))
                 .put(shot())
             messages.put(JSONObject().put("role", "user").put("content", first))
-            val system = SYSTEM + "\n" + (if (autopilot) RULE_AUTOPILOT else RULE_CAREFUL)
+            var system = SYSTEM + "\n" + (if (autopilot) RULE_AUTOPILOT else RULE_CAREFUL)
+            if (remote) system += "\nThis request came from the user's PC, so they may not be " +
+                "looking at the phone. Finish it here and reply with a short summary."
+            else if (link != null) system += "\nThe user's Windows PC is linked. When they ask for " +
+                "something on their PC (Photoshop, After Effects, files on the computer, Discord " +
+                "on the PC), use use_pc."
             var finished = false
             for (step in 0 until MAX_STEPS) {
                 if (stop) return Pair("Stopped.", false)
@@ -123,7 +137,7 @@ class Agent(
                 .put("model", MODEL)
                 .put("max_tokens", 1500)
                 .put("system", system)
-                .put("tools", JSONArray(TOOLS_JSON))
+                .put("tools", tools)
                 .put("messages", messages)
             conn.outputStream.use { it.write(body.toString().toByteArray()) }
             val code = conn.responseCode
@@ -169,6 +183,7 @@ class Agent(
             "press" -> "Pressing ${a.optString("key")}"
             "open_app" -> "Opening ${a.optString("name")}"
             "wait" -> "Waiting"
+            "use_pc" -> "Asking your PC"
             else -> "Working"
         })
 
@@ -189,6 +204,11 @@ class Agent(
                     Thread.sleep(1800)
                 }
                 "wait" -> Thread.sleep((a.optDouble("seconds", 1.0).coerceIn(0.0, 10.0) * 1000).toLong())
+                "use_pc" -> {
+                    val answer = link?.ask(a.getString("task")) { stop }
+                    note = if (answer != null) "Your PC says: $answer"
+                           else "Your PC didn't answer. Sky needs to be running on the PC."
+                }
             }
         } catch (e: Exception) {
             note = "That didn't work: ${e.message}"

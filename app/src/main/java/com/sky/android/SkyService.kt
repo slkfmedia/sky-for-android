@@ -3,6 +3,7 @@ package com.sky.android
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
@@ -23,16 +24,35 @@ class SkyService : AccessibilityService() {
 
     private val main = Handler(Looper.getMainLooper())
     private var bubble: Bubble? = null
+    @Volatile var link: Link? = null
+        private set
+    private val prefWatcher = SharedPreferences.OnSharedPreferenceChangeListener { _, k ->
+        if (k == Prefs.LINK) startLink()
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         bubble = Bubble(this).also { it.show() }
+        Prefs.of(this).registerOnSharedPreferenceChangeListener(prefWatcher)
+        startLink()
+    }
+
+    /** Connect to Sky on the PC using the link code from the Sky app. */
+    private fun startLink() {
+        link?.stop()
+        val code = Prefs.of(this).getString(Prefs.LINK, "").orEmpty()
+        link = if (code.isBlank()) null else Link(code, "phone", "pc") { id, text ->
+            main.post { bubble?.runRemote(id, text) }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        Prefs.of(this).unregisterOnSharedPreferenceChangeListener(prefWatcher)
+        link?.stop()
+        link = null
         bubble?.remove()
         bubble = null
         super.onDestroy()

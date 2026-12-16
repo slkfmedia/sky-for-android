@@ -23,6 +23,12 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Keep the same app signature between builds
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: sky-debug-keystore-v1
+
       - name: Unlock the signing key
         env:
           KEYSTORE_B64: ${{ secrets.SKY_KEYSTORE_B64 }}
