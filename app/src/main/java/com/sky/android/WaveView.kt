@@ -25,6 +25,12 @@ class WaveView(ctx: Context) : View(ctx) {
     /** Paused during a phone or voice call. */
     var paused = false
         set(v) { field = v; invalidate() }
+    /** Sky is talking out loud. */
+    var talking = false
+        set(v) { field = v; invalidate() }
+    /** KITT-style red voice box instead of the wave. */
+    var kitt = true
+        set(v) { field = v; requestLayout(); invalidate() }
 
     private var flashColor = 0
     private var flashUntil = 0L
@@ -40,10 +46,12 @@ class WaveView(ctx: Context) : View(ctx) {
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension((52 * d).toInt(), (24 * d).toInt())
+        if (kitt) setMeasuredDimension((48 * d).toInt(), (40 * d).toInt())
+        else setMeasuredDimension((52 * d).toInt(), (24 * d).toInt())
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (kitt) { drawKitt(canvas); return }
         val w = width.toFloat()
         val h = height.toFloat()
         val now = SystemClock.uptimeMillis()
@@ -81,5 +89,45 @@ class WaveView(ctx: Context) : View(ctx) {
         }
         if (busy) postInvalidateOnAnimation()
         else if (flashing) postInvalidateDelayed(40)
+    }
+
+    /** Three columns of red segments, the middle one tallest, pulsing out from the centre. */
+    private fun drawKitt(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val now = SystemClock.uptimeMillis()
+        val flashing = now < flashUntil
+        val active = busy || talking
+        paint.color = Color.argb(if (active) 200 else 110, 8, 0, 0)
+        rect.set(0f, 0f, w, h)
+        canvas.drawRoundRect(rect, 4 * d, 4 * d, paint)
+        val t = now / 1000.0
+        // how "loud": a lively pulse while talking, a steadier sweep while thinking
+        val level = when {
+            asleep || paused -> 0.0f
+            talking -> (0.35 + 0.65 * abs(sin(t * 9.0) * sin(t * 3.7 + 1.3))).toFloat()
+            busy -> (0.3 + 0.5 * abs(sin(t * 4.0))).toFloat()
+            flashing -> 0.6f
+            else -> 0.15f
+        }
+        val rows = 9
+        val segH = (h - 4 * d) / rows
+        val colW = 8f * d
+        val gap = 5f * d
+        val cx = w / 2
+        val lit = if (flashing && !active) flashColor else Color.rgb(255, 30, 20)
+        val dim = Color.argb(70, 255, 30, 20)
+        for ((col, scale) in listOf(-1 to 0.6f, 0 to 1f, 1 to 0.6f)) {
+            val x = cx + col * (colW + gap) - colW / 2
+            val on = (rows * level * scale).toInt()
+            for (r in 0 until rows) {
+                val dist = kotlin.math.abs(r - rows / 2)          // light up from the middle out
+                paint.color = if (dist * 2 < on) lit else dim
+                val y = 2 * d + r * segH
+                rect.set(x, y + segH * 0.18f, x + colW, y + segH * 0.82f)
+                canvas.drawRect(rect, paint)
+            }
+        }
+        if (active) postInvalidateOnAnimation() else if (flashing) postInvalidateDelayed(40)
     }
 }

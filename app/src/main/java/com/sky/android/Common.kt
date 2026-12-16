@@ -35,6 +35,7 @@ object Prefs {
     const val REMINDERS = "reminders"
     const val WATCH = "watch"
     const val VOICE = "voice"
+    const val STYLE = "bubble_style"
     /** Anthropic keys only use letters, numbers, - and _. Strip anything else a paste added. */
     fun cleanKey(raw: String) = raw.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
 

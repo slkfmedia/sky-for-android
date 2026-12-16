@@ -145,6 +145,18 @@ class MainActivity : Activity() {
         linkStatus = label("", 13f, C.MUTED)
         col.addView(linkStatus)
 
+        // Look
+        col.addView(heading("Sky's look"))
+        col.addView(Switch(this).apply {
+            text = "KITT style (red voice box). Off = the small wave."
+            setTextColor(C.TEXT); textSize = 15f
+            isChecked = prefs.getString(Prefs.STYLE, "kitt") == "kitt"
+            setOnCheckedChangeListener { _, on ->
+                prefs.edit().putString(Prefs.STYLE, if (on) "kitt" else "wave").apply()
+                SkyService.instance?.bubbleView?.setStyle(on)
+            }
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
         // Voice
         col.addView(heading("Sky's voice"))
         col.addView(label("Pick one, or just say \u201CSky, change your voice to Deep movie trailer.\u201D", 14f, C.MUTED))

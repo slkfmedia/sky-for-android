@@ -11,6 +11,7 @@ object Voices {
 
     val ALL = listOf(
         Preset("Sky (default)", true, "US", 1.0f, 1.05f),
+        Preset("KITT-style", false, "GB", 0.9f, 0.94f),
         Preset("Smooth guy", false, "US", 0.92f, 1.0f),
         Preset("Deep movie trailer", false, "US", 0.68f, 0.9f),
         Preset("Fast rapper", false, "US", 0.95f, 1.4f),

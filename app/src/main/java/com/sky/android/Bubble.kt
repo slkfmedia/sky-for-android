@@ -135,8 +135,12 @@ class Bubble(private val svc: SkyService) {
             if (status == TextToSpeech.SUCCESS) main.post { pickBestVoice() }
         }.apply {
             setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) { speaking = true }
+                override fun onStart(utteranceId: String?) {
+                    speaking = true
+                    main.post { mini.talking = true }
+                }
                 override fun onDone(utteranceId: String?) {
+                    main.post { mini.talking = false }
                     main.postDelayed({ speaking = false }, 400)
                 }
                 @Deprecated("Deprecated in Java")
@@ -147,6 +151,7 @@ class Bubble(private val svc: SkyService) {
         miniX = prefs.getInt("wave_x", -1)
         miniY = prefs.getInt("wave_y", -1)
         mini.asleep = prefs.getBoolean(Prefs.ASLEEP, false)
+        mini.kitt = prefs.getString(Prefs.STYLE, "kitt") == "kitt"
         wm.addView(root, params)
         collapse()
     }
@@ -182,7 +187,7 @@ class Bubble(private val svc: SkyService) {
         mini.visibility = View.VISIBLE
         params.width = WLP.WRAP_CONTENT
         // default spot: bottom middle, just above the navigation bar
-        if (miniX < 0) miniX = (screenW() - px(52)) / 2
+        if (miniX < 0) miniX = (screenW() - px(56)) / 2
         if (miniY < 0) miniY = screenH() - px(24) - px(96)
         params.x = miniX
         params.y = miniY
@@ -293,6 +298,11 @@ class Bubble(private val svc: SkyService) {
     }
 
     fun submitVoice(text: String) = submit(text, true)
+
+    fun setStyle(kitt: Boolean) {
+        Prefs.of(svc).edit().putString(Prefs.STYLE, if (kitt) "kitt" else "wave").apply()
+        main.post { mini.kitt = kitt }
+    }
 
     fun announce(text: String) {
         main.post {
@@ -741,7 +751,7 @@ class Bubble(private val svc: SkyService) {
                     val dy = e.rawY - startY
                     if (abs(dy) > px(8) || abs(dx) > px(8)) moved = true
                     if (moved) {
-                        params.x = (startLeft + dx).toInt().coerceIn(0, screenW() - px(52))
+                        params.x = (startLeft + dx).toInt().coerceIn(0, screenW() - px(56))
                         params.y = (startTop + dy).toInt().coerceIn(0, screenH() - px(24))
                         miniX = params.x
                         miniY = params.y

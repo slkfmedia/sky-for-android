@@ -133,7 +133,7 @@ private const val TOOLS_JSON = """[
   "input_schema":{"type":"object","properties":{"who":{"type":"string"},"app":{"type":"string"},"action":{"type":"string","enum":["read","reply","notify","calendar"]},"style":{"type":"string"}},"required":["who","action"]}},
  {"name":"stop_watching","description":"Stop watching messages from someone.",
   "input_schema":{"type":"object","properties":{"who":{"type":"string"}},"required":["who"]}},
- {"name":"set_voice","description":"Change Sky's voice. Choices: Sky (default), Smooth guy, Deep movie trailer, Fast rapper, Laid-back, British gent, Aussie mate, Sweet, Sultry, Fierce, Cheerful, British lady, Aussie lady.",
+ {"name":"set_voice","description":"Change Sky's voice. Choices: Sky (default), KITT-style, Smooth guy, Deep movie trailer, Fast rapper, Laid-back, British gent, Aussie mate, Sweet, Sultry, Fierce, Cheerful, British lady, Aussie lady.",
   "input_schema":{"type":"object","properties":{"voice":{"type":"string"}},"required":["voice"]}},
  {"name":"look_up","description":"Search the web for an answer: game info (unlock costs, tiers, items, e.g. for Rob Run on Steam), restaurant menus and nutrition, prices, hours, facts. Ask one full, specific question.",
   "input_schema":{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}},
