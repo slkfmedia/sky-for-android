@@ -57,7 +57,7 @@ class MainActivity : Activity() {
         }
         col.addView(key, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         col.addView(button("Save key") {
-            prefs.edit().putString(Prefs.KEY, key.text.toString().trim()).apply()
+            prefs.edit().putString(Prefs.KEY, Prefs.cleanKey(key.text.toString())).apply()
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
             refresh()
         })
@@ -175,7 +175,12 @@ class MainActivity : Activity() {
         val err = Prefs.of(this).getString(Prefs.LAST_ERROR, "").orEmpty()
         errorText.text = err.ifBlank { "No problems so far." }
         val hasKey = !Prefs.of(this).getString(Prefs.KEY, "").isNullOrBlank()
-        keyStatus.text = if (hasKey) "✓ Key saved" else "Get one at console.anthropic.com"
+        val saved = Prefs.cleanKey(Prefs.of(this).getString(Prefs.KEY, "").orEmpty())
+        keyStatus.text = when {
+            !hasKey -> "Get one at console.anthropic.com"
+            !saved.startsWith("sk-ant-") -> "That doesn't look like an Anthropic key. It should start with sk-ant-"
+            else -> "\u2713 Key saved: ${saved.take(10)}\u2026${saved.takeLast(4)} (${saved.length} characters)"
+        }
         keyStatus.setTextColor(if (hasKey) C.DONE else C.MUTED)
 
         val enabled = Settings.Secure.getString(contentResolver,

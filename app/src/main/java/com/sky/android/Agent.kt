@@ -181,7 +181,7 @@ class Agent(
             conn.connectTimeout = 30000
             conn.readTimeout = 120000
             conn.setRequestProperty("content-type", "application/json")
-            conn.setRequestProperty("x-api-key", key)
+            conn.setRequestProperty("x-api-key", Prefs.cleanKey(key))
             conn.setRequestProperty("anthropic-version", "2023-06-01")
             val body = JSONObject()
                 .put("model", model)
@@ -193,7 +193,13 @@ class Agent(
             val code = conn.responseCode
             val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code == 401) throw RuntimeException("Your API key didn't work. Open the Sky app and paste it again.")
+            if (code == 401 || code == 403) {
+                val k = Prefs.cleanKey(key)
+                Prefs.of(svc).edit().putString(Prefs.LAST_ERROR,
+                    "${java.util.Date()}\nHTTP $code: key ${k.take(10)}\u2026${k.takeLast(4)} " +
+                    "(${k.length} chars)\n${text.take(1500)}").apply()
+                throw RuntimeException("Your API key didn't work. Open the Sky app and paste it again.")
+            }
             if (code !in 200..299) {
                 val reason = try {
                     JSONObject(text).getJSONObject("error").optString("message")

@@ -25,5 +25,8 @@ object Prefs {
     const val ASLEEP = "asleep"
     const val SMART = "smart"
     const val LAST_ERROR = "last_error"
+    /** Anthropic keys only use letters, numbers, - and _. Strip anything else a paste added. */
+    fun cleanKey(raw: String) = raw.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+
     fun of(c: Context): SharedPreferences = c.getSharedPreferences("sky", Context.MODE_PRIVATE)
 }
