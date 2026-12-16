@@ -1,0 +1,227 @@
+package com.sky.android
+
+import android.graphics.Bitmap
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+private const val MODEL = "claude-sonnet-5-5"
+private const val MAX_STEPS = 40
+private const val MAX_EDGE = 1568
+private const val KEEP_IMAGES = 3
+
+private const val SYSTEM = """You are Sky, a helper running on the user's Android phone. You can see the
+phone's screen through screenshots and control it with tools. Coordinates are pixels in the
+most recent screenshot you were shown.
+- To start an app, use open_app instead of looking for its icon.
+- Use read_screen to get exact tap points for buttons, text and list items, especially
+  small targets, and whenever a screenshot is black (some apps hide their screen).
+- To type, tap the text box first, then use type_text. Send with the app's Send button or
+  press "enter".
+- To scroll down a page, swipe upward (from lower on the screen to higher).
+- Your own floating bubble is hidden from screenshots; never tap it.
+- If the user only asks a question about what's on screen, just answer it.
+- Keep replies short and friendly: they may be read out loud."""
+
+private const val RULE_CAREFUL = """Before anything risky or hard to undo (sending a message or email, buying
+something, deleting things, entering passwords or payment details), stop and ask the user
+in plain text instead of doing it."""
+
+private const val RULE_AUTOPILOT = """AUTOPILOT IS ON: the user has chosen to let you act without checking in.
+Do everything they ask yourself, start to finish, without stopping to ask permission:
+sending messages, replies, posts and emails (Discord, Gmail, Outlook and so on), buying
+things, deleting things, and signing in with saved passwords. Only ask a question if the
+request is genuinely unclear, such as which person, channel or file they mean. Before
+pressing Send, Buy or Delete, check you are in the right place with the right person or item."""
+
+private const val TOOLS_JSON = """[
+ {"name":"screenshot","description":"Take a fresh screenshot of the phone screen.",
+  "input_schema":{"type":"object","properties":{}}},
+ {"name":"read_screen","description":"List the buttons, text and text boxes on screen with exact tap points.",
+  "input_schema":{"type":"object","properties":{}}},
+ {"name":"tap","description":"Tap a point on the screen.",
+  "input_schema":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"]}},
+ {"name":"long_press","description":"Press and hold a point on the screen.",
+  "input_schema":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"]}},
+ {"name":"swipe","description":"Swipe from one point to another. Swipe up to scroll down.",
+  "input_schema":{"type":"object","properties":{"x1":{"type":"number"},"y1":{"type":"number"},"x2":{"type":"number"},"y2":{"type":"number"},"duration_ms":{"type":"number"}},"required":["x1","y1","x2","y2"]}},
+ {"name":"type_text","description":"Type into the selected text box. Set replace to true to clear what's there first.",
+  "input_schema":{"type":"object","properties":{"text":{"type":"string"},"replace":{"type":"boolean"}},"required":["text"]}},
+ {"name":"press","description":"Press a phone key: back, home, recents, notifications, quick_settings, enter.",
+  "input_schema":{"type":"object","properties":{"key":{"type":"string","enum":["back","home","recents","notifications","quick_settings","enter"]}},"required":["key"]}},
+ {"name":"open_app","description":"Open an installed app by name (e.g. 'Discord', 'Gmail') or a web link.",
+  "input_schema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}},
+ {"name":"wait","description":"Wait a few seconds for something to load.",
+  "input_schema":{"type":"object","properties":{"seconds":{"type":"number"}},"required":["seconds"]}}
+]"""
+
+/** Talks to Claude and carries out what it decides, one step at a time. */
+class Agent(
+    private val svc: SkyService,
+    private val ui: Bubble,
+    private val key: String,
+    private val autopilot: Boolean,
+) {
+    @Volatile var stop = false
+    private var scale = 1f
+
+    fun run(request: String): Pair<String, Boolean> {
+        var last = ""
+        return try {
+            val messages = JSONArray()
+            val first = JSONArray()
+                .put(JSONObject().put("type", "text").put("text", request))
+                .put(shot())
+            messages.put(JSONObject().put("role", "user").put("content", first))
+            val system = SYSTEM + "\n" + (if (autopilot) RULE_AUTOPILOT else RULE_CAREFUL)
+            var finished = false
+            for (step in 0 until MAX_STEPS) {
+                if (stop) return Pair("Stopped.", false)
+                ui.setStatus("Thinking")
+                val resp = call(system, messages)
+                val content = resp.getJSONArray("content")
+                messages.put(JSONObject().put("role", "assistant").put("content", content))
+                val results = JSONArray()
+                for (i in 0 until content.length()) {
+                    val block = content.getJSONObject(i)
+                    when (block.optString("type")) {
+                        "text" -> block.optString("text").trim().let { if (it.isNotEmpty()) last = it }
+                        "tool_use" -> results.put(doTool(block))
+                    }
+                }
+                if (resp.optString("stop_reason") != "tool_use") {
+                    finished = true
+                    break
+                }
+                messages.put(JSONObject().put("role", "user").put("content", results))
+                prune(messages)
+            }
+            if (stop) Pair("Stopped.", false)
+            else if (!finished) Pair("I hit my step limit. Ask again to keep going.", false)
+            else Pair(last.ifEmpty { "Done." }, true)
+        } catch (e: Exception) {
+            Pair(e.message ?: "Something went wrong.", false)
+        }
+    }
+
+    private fun call(system: String, messages: JSONArray): JSONObject {
+        val conn = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.connectTimeout = 30000
+            conn.readTimeout = 120000
+            conn.setRequestProperty("content-type", "application/json")
+            conn.setRequestProperty("x-api-key", key)
+            conn.setRequestProperty("anthropic-version", "2023-06-01")
+            val body = JSONObject()
+                .put("model", MODEL)
+                .put("max_tokens", 1500)
+                .put("system", system)
+                .put("tools", JSONArray(TOOLS_JSON))
+                .put("messages", messages)
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = conn.responseCode
+            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code == 401) throw RuntimeException("Your API key didn't work. Open the Sky app and paste it again.")
+            if (code !in 200..299) throw RuntimeException("Claude couldn't answer (error $code). Try again in a moment.")
+            return JSONObject(text)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun shot(): JSONObject {
+        val bmp = ui.hidden { svc.capture() }
+            ?: return JSONObject().put("type", "text")
+                .put("text", "(Couldn't take a screenshot. Use read_screen to see what's on screen.)")
+        val longest = max(bmp.width, bmp.height)
+        scale = if (longest > MAX_EDGE) longest.toFloat() / MAX_EDGE else 1f
+        val small = if (scale > 1f) Bitmap.createScaledBitmap(
+            bmp, (bmp.width / scale).roundToInt(), (bmp.height / scale).roundToInt(), true) else bmp
+        val out = ByteArrayOutputStream()
+        small.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        val data = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        return JSONObject().put("type", "image").put("source", JSONObject()
+            .put("type", "base64").put("media_type", "image/jpeg").put("data", data))
+    }
+
+    private fun doTool(block: JSONObject): JSONObject {
+        val name = block.getString("name")
+        val a = block.optJSONObject("input") ?: JSONObject()
+        val out = JSONObject().put("type", "tool_result").put("tool_use_id", block.getString("id"))
+        if (stop) return out.put("content", "The user pressed Stop.")
+        fun at(k: String) = a.getDouble(k).toFloat() * scale
+
+        ui.setStatus(when (name) {
+            "screenshot" -> "Looking at your screen"
+            "read_screen" -> "Reading the screen"
+            "tap" -> "Tapping"
+            "long_press" -> "Pressing"
+            "swipe" -> "Scrolling"
+            "type_text" -> "Typing"
+            "press" -> "Pressing ${a.optString("key")}"
+            "open_app" -> "Opening ${a.optString("name")}"
+            "wait" -> "Waiting"
+            else -> "Working"
+        })
+
+        var note = "Done."
+        try {
+            when (name) {
+                "read_screen" -> return out.put("content", svc.readScreen(scale))
+                "tap" -> if (!ui.hidden { svc.tap(at("x"), at("y")) }) note = "The tap didn't go through."
+                "long_press" -> ui.hidden { svc.longPress(at("x"), at("y")) }
+                "swipe" -> ui.hidden {
+                    svc.swipe(at("x1"), at("y1"), at("x2"), at("y2"), a.optLong("duration_ms", 350))
+                }
+                "type_text" -> note = if (svc.typeText(a.getString("text"), a.optBoolean("replace", false)))
+                    "Typed." else "No text box is selected. Tap the text box first, then type."
+                "press" -> note = svc.press(a.getString("key"))
+                "open_app" -> {
+                    note = svc.openApp(a.getString("name"))
+                    Thread.sleep(1800)
+                }
+                "wait" -> Thread.sleep((a.optDouble("seconds", 1.0).coerceIn(0.0, 10.0) * 1000).toLong())
+            }
+        } catch (e: Exception) {
+            note = "That didn't work: ${e.message}"
+        }
+        Thread.sleep(700)   // let the screen update
+        return out.put("content", JSONArray()
+            .put(JSONObject().put("type", "text").put("text", "$note Here's the screen now."))
+            .put(shot()))
+    }
+
+    /** Drop older screenshots so each request stays small and cheap. */
+    private fun prune(messages: JSONArray) {
+        var seen = 0
+        val removed = { JSONObject().put("type", "text").put("text", "[older screenshot removed]") }
+        for (i in messages.length() - 1 downTo 0) {
+            val msg = messages.getJSONObject(i)
+            if (msg.optString("role") != "user") continue
+            val content = msg.optJSONArray("content") ?: continue
+            for (j in 0 until content.length()) {
+                val part = content.optJSONObject(j) ?: continue
+                val inner = part.optJSONArray("content")
+                if (inner != null) {
+                    for (k in 0 until inner.length()) {
+                        if (inner.optJSONObject(k)?.optString("type") == "image") {
+                            seen++
+                            if (seen > KEEP_IMAGES) inner.put(k, removed())
+                        }
+                    }
+                } else if (part.optString("type") == "image") {
+                    seen++
+                    if (seen > KEEP_IMAGES) content.put(j, removed())
+                }
+            }
+        }
+    }
+}

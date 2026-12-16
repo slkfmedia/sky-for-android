@@ -1,0 +1,165 @@
+package com.sky.android
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.provider.Settings
+import android.text.InputType
+import android.view.Gravity
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+
+/** The setup screen: API key, turning Sky on, microphone, autopilot. */
+class MainActivity : Activity() {
+
+    private lateinit var keyStatus: TextView
+    private lateinit var a11yStatus: TextView
+    private lateinit var micStatus: TextView
+
+    private fun px(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = C.BG
+        window.navigationBarColor = C.BG
+        val prefs = Prefs.of(this)
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(22), px(40), px(22), px(40))
+        }
+        col.addView(label("Sky for Android", 28f, C.TEXT, bold = true))
+        col.addView(label("A floating helper that can see your screen and use your apps for you.",
+            15f, C.MUTED).apply { setPadding(0, px(6), 0, px(8)) })
+
+        // 1. API key
+        col.addView(heading("1. Your API key"))
+        val key = EditText(this).apply {
+            hint = "Paste your Anthropic API key"
+            setText(prefs.getString(Prefs.KEY, ""))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(C.TEXT)
+            setHintTextColor(C.MUTED)
+            background = box(C.PILL)
+            setPadding(px(14), px(12), px(14), px(12))
+        }
+        col.addView(key, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        col.addView(button("Save key") {
+            prefs.edit().putString(Prefs.KEY, key.text.toString().trim()).apply()
+            Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
+            refresh()
+        })
+        keyStatus = label("", 13f, C.MUTED)
+        col.addView(keyStatus)
+
+        // 2. Accessibility
+        col.addView(heading("2. Turn Sky on"))
+        col.addView(label("Tap the button, find Sky (under Installed or Downloaded apps) and switch it on.\n\n" +
+            "If the switch is greyed out: open your phone's Settings > Apps > Sky, tap the ⋮ menu " +
+            "in the top corner, choose \"Allow restricted settings\", then come back and try again.",
+            14f, C.MUTED))
+        col.addView(button("Open Accessibility settings") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        })
+        a11yStatus = label("", 13f, C.MUTED)
+        col.addView(a11yStatus)
+
+        // 3. Microphone
+        col.addView(heading("3. Talk to Sky (optional)"))
+        col.addView(label("Lets you tap the microphone in the bubble and just say what you want. " +
+            "When you talk to it, Sky also reads its answer out loud.", 14f, C.MUTED))
+        col.addView(button("Allow microphone") {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+        })
+        micStatus = label("", 13f, C.MUTED)
+        col.addView(micStatus)
+
+        // Autopilot
+        col.addView(heading("Autopilot"))
+        col.addView(Switch(this).apply {
+            text = "Do everything I ask without checking with me (sending, buying, deleting, signing in)"
+            setTextColor(C.TEXT)
+            textSize = 15f
+            isChecked = prefs.getBoolean(Prefs.AUTOPILOT, false)
+            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(Prefs.AUTOPILOT, on).apply() }
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        col.addView(label("To stop Sky at any time, tap the red square in its bubble.",
+            13f, C.MUTED).apply { setPadding(0, px(10), 0, 0) })
+
+        setContentView(ScrollView(this).apply {
+            setBackgroundColor(C.BG)
+            addView(col)
+        })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refresh()
+    }
+
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, perms, results)
+        refresh()
+    }
+
+    private fun refresh() {
+        val hasKey = !Prefs.of(this).getString(Prefs.KEY, "").isNullOrBlank()
+        keyStatus.text = if (hasKey) "✓ Key saved" else "Get one at console.anthropic.com"
+        keyStatus.setTextColor(if (hasKey) C.DONE else C.MUTED)
+
+        val enabled = Settings.Secure.getString(contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+        val on = enabled.contains("$packageName/")
+        a11yStatus.text = if (on) "✓ Sky is on. Look for the round bubble on the right edge of your screen."
+                          else "Sky is off."
+        a11yStatus.setTextColor(if (on) C.DONE else C.MUTED)
+
+        val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        micStatus.text = if (mic) "✓ Microphone allowed" else "Microphone not allowed yet"
+        micStatus.setTextColor(if (mic) C.DONE else C.MUTED)
+    }
+
+    // ----- small UI helpers -----
+    private fun label(t: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
+        text = t
+        textSize = size
+        setTextColor(color)
+        if (bold) typeface = Typeface.DEFAULT_BOLD
+        setPadding(0, px(4), 0, px(4))
+    }
+
+    private fun heading(t: String) = label(t, 18f, C.TEXT, bold = true).apply {
+        setPadding(0, px(26), 0, px(8))
+    }
+
+    private fun box(color: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = px(12).toFloat()
+        setStroke(px(1), C.EDGE)
+    }
+
+    private fun button(t: String, onClick: () -> Unit) = TextView(this).apply {
+        text = t
+        textSize = 16f
+        setTextColor(C.TEXT)
+        gravity = Gravity.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+        background = GradientDrawable().apply {
+            setColor(C.A)
+            cornerRadius = px(24).toFloat()
+        }
+        setPadding(px(18), px(14), px(18), px(14))
+        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = px(12) }
+        setOnClickListener { onClick() }
+    }
+}

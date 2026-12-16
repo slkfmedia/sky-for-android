@@ -1,0 +1,367 @@
+package com.sky.android
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.text.InputType
+import android.text.method.ScrollingMovementMethod
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import android.view.WindowManager.LayoutParams as WLP
+
+/**
+ * The floating bubble. Collapsed it's a small round orb on the edge of the screen.
+ * Tap it and it listens; say what you want and Sky does it.
+ */
+class Bubble(private val svc: SkyService) {
+
+    private val wm = svc.getSystemService(WindowManager::class.java)
+    private val main = Handler(Looper.getMainLooper())
+    private fun px(v: Int) = (v * svc.resources.displayMetrics.density).toInt()
+
+    private val root = FrameLayout(svc)
+    private val mini = OrbView(svc, 56, withBackground = true)
+    private val pill = LinearLayout(svc)
+    private val orb = OrbView(svc, 40, withBackground = false)
+    private val status = TextView(svc)
+    private val input = EditText(svc)
+    private val keyboard = iconButton("⌨")      // type instead of talking
+    private val mic = iconButton("🎙")      // talk
+    private val send = iconButton("➤")
+    private val stopBtn = iconButton("■").apply { setTextColor(C.ERR) }
+    private val close = iconButton("✕")
+
+    private val params = WLP(
+        WLP.WRAP_CONTENT, WLP.WRAP_CONTENT,
+        WLP.TYPE_ACCESSIBILITY_OVERLAY,
+        WLP.FLAG_NOT_FOCUSABLE or WLP.FLAG_NOT_TOUCH_MODAL,
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        softInputMode = WLP.SOFT_INPUT_ADJUST_NOTHING
+    }
+
+    @Volatile var busy = false
+        private set
+    private var agent: Agent? = null
+    private var tts: TextToSpeech? = null
+    private var recognizer: SpeechRecognizer? = null
+    private var miniY = 0
+    private val autoCollapse = Runnable { if (!busy) collapse() }
+
+    fun show() {
+        pill.orientation = LinearLayout.HORIZONTAL
+        pill.gravity = Gravity.CENTER_VERTICAL
+        pill.background = GradientDrawable().apply {
+            setColor(C.PILL)
+            cornerRadius = px(28).toFloat()
+            setStroke(px(1), C.EDGE)
+        }
+        pill.setPadding(px(10), px(8), px(6), px(8))
+        pill.elevation = px(8).toFloat()
+
+        status.setTextColor(C.TEXT)
+        status.textSize = 15f
+        status.maxLines = 8
+        status.movementMethod = ScrollingMovementMethod()
+
+        input.setTextColor(C.TEXT)
+        input.setHintTextColor(C.MUTED)
+        input.hint = "Ask Sky anything…"
+        input.textSize = 15f
+        input.background = null
+        input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        input.imeOptions = EditorInfo.IME_ACTION_SEND
+        input.setOnEditorActionListener { _, id, _ ->
+            if (id == EditorInfo.IME_ACTION_SEND) { submit(input.text.toString(), false); true } else false
+        }
+
+        val middle = FrameLayout(svc).apply {
+            addView(status, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL))
+            addView(input, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL))
+        }
+        pill.addView(orb)
+        pill.addView(middle, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
+            marginStart = px(10)
+            marginEnd = px(4)
+        })
+        for (b in listOf(keyboard, mic, send, stopBtn, close)) pill.addView(b)
+
+        keyboard.setOnClickListener { showInput() }
+        mic.setOnClickListener { listen() }
+        send.setOnClickListener { submit(input.text.toString(), false) }
+        stopBtn.setOnClickListener {
+            agent?.stop = true
+            setStatus("Stopping")
+        }
+        close.setOnClickListener {
+            recognizer?.cancel()
+            collapse()
+        }
+        status.setOnClickListener { if (!busy) listen() }
+
+        root.addView(mini, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        root.addView(pill, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        mini.setOnTouchListener(DragListener())
+
+        tts = TextToSpeech(svc) { }
+        miniY = screenH() / 3
+        wm.addView(root, params)
+        collapse()
+    }
+
+    fun remove() {
+        main.removeCallbacksAndMessages(null)
+        recognizer?.destroy()
+        tts?.shutdown()
+        try { wm.removeView(root) } catch (_: Exception) { }
+    }
+
+    // ----- layouts -----
+    private fun screenW() = wm.currentWindowMetrics.bounds.width()
+    private fun screenH() = wm.currentWindowMetrics.bounds.height()
+
+    private fun collapse() {
+        main.removeCallbacks(autoCollapse)
+        hideKeyboard()
+        pill.visibility = View.GONE
+        mini.visibility = View.VISIBLE
+        params.width = WLP.WRAP_CONTENT
+        params.x = screenW() - px(64)
+        params.y = miniY
+        params.flags = WLP.FLAG_NOT_FOCUSABLE or WLP.FLAG_NOT_TOUCH_MODAL
+        wm.updateViewLayout(root, params)
+    }
+
+    private fun expand(focusable: Boolean) {
+        mini.visibility = View.GONE
+        pill.visibility = View.VISIBLE
+        params.width = screenW() - px(24)
+        params.x = px(12)
+        params.y = px(56)
+        params.flags = if (focusable) WLP.FLAG_NOT_TOUCH_MODAL
+                       else WLP.FLAG_NOT_FOCUSABLE or WLP.FLAG_NOT_TOUCH_MODAL
+        wm.updateViewLayout(root, params)
+    }
+
+    private fun buttons(vararg shown: View) {
+        for (b in listOf(keyboard, mic, send, stopBtn, close)) {
+            b.visibility = if (b in shown) View.VISIBLE else View.GONE
+        }
+    }
+
+    private fun showText(text: String) {
+        input.visibility = View.GONE
+        status.visibility = View.VISIBLE
+        status.text = text
+        status.scrollTo(0, 0)
+    }
+
+    private fun showInput() {
+        main.removeCallbacks(autoCollapse)
+        recognizer?.cancel()
+        expand(true)
+        orb.busy = false
+        status.visibility = View.GONE
+        input.visibility = View.VISIBLE
+        buttons(mic, send, close)
+        input.requestFocus()
+        main.postDelayed({
+            svc.getSystemService(InputMethodManager::class.java).showSoftInput(input, 0)
+        }, 200)
+    }
+
+    private fun showBusy(text: String) {
+        main.removeCallbacks(autoCollapse)
+        hideKeyboard()
+        expand(false)
+        orb.busy = true
+        showText(text)
+        buttons(stopBtn)
+    }
+
+    private fun showReply(text: String, ok: Boolean) {
+        expand(false)
+        orb.busy = false
+        orb.flash(if (ok) C.DONE else C.ERR)
+        showText(text)
+        buttons(mic, keyboard, close)
+        main.removeCallbacks(autoCollapse)
+        main.postDelayed(autoCollapse, 20000)
+    }
+
+    private fun hideKeyboard() {
+        svc.getSystemService(InputMethodManager::class.java)
+            .hideSoftInputFromWindow(input.windowToken, 0)
+    }
+
+    // ----- talking -----
+    private fun listen() {
+        main.removeCallbacks(autoCollapse)
+        val allowed = svc.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!allowed || !SpeechRecognizer.isRecognitionAvailable(svc)) {
+            showInput()      // no microphone: fall back to typing
+            if (!allowed) input.hint = "Type here (open the Sky app to allow the mic)"
+            return
+        }
+        tts?.stop()
+        hideKeyboard()
+        expand(false)
+        orb.busy = true
+        showText("Listening…")
+        buttons(keyboard, close)
+
+        recognizer?.destroy()
+        recognizer = SpeechRecognizer.createSpeechRecognizer(svc).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onResults(results: Bundle?) {
+                    orb.busy = false
+                    val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                    if (heard.isNullOrBlank()) showReply("I didn't catch that. Tap me and try again.", false)
+                    else submit(heard, true)
+                }
+
+                override fun onPartialResults(partial: Bundle?) {
+                    val p = partial?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                    if (!p.isNullOrBlank()) status.text = p
+                }
+
+                override fun onError(error: Int) {
+                    orb.busy = false
+                    if (error == SpeechRecognizer.ERROR_CLIENT) return   // cancelled on purpose
+                    showReply("I didn't catch that. Tap me and try again.", false)
+                }
+
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() { status.text = "Got it…" }
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true))
+        }
+    }
+
+    // ----- doing the task -----
+    private fun submit(raw: String, byVoice: Boolean) {
+        val text = raw.trim()
+        if (text.isEmpty() || busy) return
+        val key = Prefs.of(svc).getString(Prefs.KEY, "").orEmpty()
+        if (key.isBlank()) {
+            showReply("Open the Sky app and paste your API key first.", false)
+            return
+        }
+        input.setText("")
+        busy = true
+        showBusy(if (byVoice) "“$text”" else "Looking at your screen…")
+        val a = Agent(svc, this, key, Prefs.of(svc).getBoolean(Prefs.AUTOPILOT, false))
+        agent = a
+        Thread {
+            val (reply, ok) = a.run(text)
+            main.post {
+                busy = false
+                agent = null
+                showReply(reply, ok)
+                if (byVoice) tts?.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "sky")
+            }
+        }.start()
+    }
+
+    fun setStatus(s: String) {
+        main.post { if (busy) status.text = "$s…" }
+    }
+
+    /** Hide the bubble while Sky takes a screenshot or taps, so it never gets in the way. */
+    fun <T> hidden(block: () -> T): T {
+        onMain {
+            root.visibility = View.INVISIBLE
+            params.flags = params.flags or WLP.FLAG_NOT_TOUCHABLE
+            wm.updateViewLayout(root, params)
+        }
+        Thread.sleep(150)
+        try {
+            return block()
+        } finally {
+            onMain {
+                root.visibility = View.VISIBLE
+                params.flags = params.flags and WLP.FLAG_NOT_TOUCHABLE.inv()
+                wm.updateViewLayout(root, params)
+            }
+        }
+    }
+
+    private fun onMain(r: () -> Unit) {
+        val latch = CountDownLatch(1)
+        main.post {
+            try { r() } finally { latch.countDown() }
+        }
+        latch.await(2, TimeUnit.SECONDS)
+    }
+
+    private fun iconButton(t: String) = TextView(svc).apply {
+        text = t
+        textSize = 18f
+        setTextColor(C.MUTED)
+        gravity = Gravity.CENTER
+        minWidth = px(42)
+        minHeight = px(42)
+    }
+
+    /** Drag the small orb up and down the edge; a quick tap starts listening. */
+    private inner class DragListener : View.OnTouchListener {
+        private var startX = 0f
+        private var startY = 0f
+        private var startTop = 0
+        private var moved = false
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouch(v: View, e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = e.rawX
+                    startY = e.rawY
+                    startTop = params.y
+                    moved = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = e.rawY - startY
+                    if (abs(dy) > px(8) || abs(e.rawX - startX) > px(8)) moved = true
+                    if (moved) {
+                        params.y = (startTop + dy).toInt().coerceIn(0, screenH() - px(64))
+                        miniY = params.y
+                        wm.updateViewLayout(root, params)
+                    }
+                }
+                MotionEvent.ACTION_UP -> if (!moved) listen()
+            }
+            return true
+        }
+    }
+}

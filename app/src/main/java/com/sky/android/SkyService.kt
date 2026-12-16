@@ -1,0 +1,184 @@
+package com.sky.android
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Path
+import android.graphics.Rect
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Display
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** The part Android runs in the background: sees the screen and taps / types for Sky. */
+class SkyService : AccessibilityService() {
+
+    private val main = Handler(Looper.getMainLooper())
+    private var bubble: Bubble? = null
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        bubble = Bubble(this).also { it.show() }
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onInterrupt() {}
+
+    override fun onDestroy() {
+        bubble?.remove()
+        bubble = null
+        super.onDestroy()
+    }
+
+    // ----- seeing -----
+    fun capture(): Bitmap? {
+        repeat(3) { attempt ->
+            val latch = CountDownLatch(1)
+            var result: Bitmap? = null
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(shot: ScreenshotResult) {
+                    try {
+                        val hw = Bitmap.wrapHardwareBuffer(shot.hardwareBuffer, shot.colorSpace)
+                        result = hw?.copy(Bitmap.Config.ARGB_8888, false)
+                    } finally {
+                        shot.hardwareBuffer.close()
+                        latch.countDown()
+                    }
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    latch.countDown()
+                }
+            })
+            latch.await(5, TimeUnit.SECONDS)
+            if (result != null) return result
+            Thread.sleep(1100L * (attempt + 1))   // Android limits how often screenshots can be taken
+        }
+        return null
+    }
+
+    fun readScreen(scale: Float): String {
+        val sb = StringBuilder()
+        val roots = windows.mapNotNull { it.root }.ifEmpty { listOfNotNull(rootInActiveWindow) }
+        for (r in roots) dump(r, 0, sb, scale)
+        if (sb.isEmpty()) return "Nothing readable on screen."
+        return "Items on screen. (x,y) are tap points in screenshot coordinates:\n" + sb.toString().take(15000)
+    }
+
+    private fun dump(n: AccessibilityNodeInfo, depth: Int, sb: StringBuilder, scale: Float) {
+        if (depth > 50 || sb.length > 15000) return
+        if (n.packageName?.toString() == packageName) return          // skip Sky's own bubble
+        val t = n.text?.toString()?.trim().orEmpty()
+        val d = n.contentDescription?.toString()?.trim().orEmpty()
+        if (n.isVisibleToUser && (t.isNotEmpty() || d.isNotEmpty() || n.isClickable || n.isEditable)) {
+            val r = Rect()
+            n.getBoundsInScreen(r)
+            val kind = n.className?.toString()?.substringAfterLast('.') ?: "View"
+            val flags = listOfNotNull(
+                if (n.isClickable) "tap" else null,
+                if (n.isEditable) "text box" else null,
+                if (n.isChecked) "checked" else null,
+                if (n.isFocused) "focused" else null,
+            ).joinToString(", ")
+            sb.append("  ".repeat(min(depth, 10)))
+                .append("(").append((r.centerX() / scale).roundToInt())
+                .append(",").append((r.centerY() / scale).roundToInt()).append(") ")
+                .append(kind)
+            if (t.isNotEmpty()) sb.append(" \"").append(t.take(120)).append("\"")
+            if (d.isNotEmpty() && d != t) sb.append(" [").append(d.take(120)).append("]")
+            if (flags.isNotEmpty()) sb.append(" {").append(flags).append("}")
+            sb.append('\n')
+        }
+        for (i in 0 until n.childCount) n.getChild(i)?.let { dump(it, depth + 1, sb, scale) }
+    }
+
+    // ----- doing -----
+    private fun gesture(path: Path, durationMs: Long): Boolean {
+        val latch = CountDownLatch(1)
+        var ok = false
+        val g = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
+            .build()
+        main.post {
+            val sent = dispatchGesture(g, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    ok = true
+                    latch.countDown()
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    latch.countDown()
+                }
+            }, null)
+            if (!sent) latch.countDown()
+        }
+        latch.await(durationMs + 3000, TimeUnit.MILLISECONDS)
+        return ok
+    }
+
+    fun tap(x: Float, y: Float) = gesture(Path().apply { moveTo(x, y) }, 60)
+
+    fun longPress(x: Float, y: Float) = gesture(Path().apply { moveTo(x, y) }, 800)
+
+    fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long) =
+        gesture(Path().apply { moveTo(x1, y1); lineTo(x2, y2) }, ms.coerceIn(100, 3000))
+
+    fun typeText(text: String, replace: Boolean): Boolean {
+        val node = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        val existing = if (replace || node.isShowingHintText) "" else node.text?.toString().orEmpty()
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, existing + text)
+        }
+        return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    fun press(key: String): String {
+        val action = when (key.lowercase()) {
+            "back" -> GLOBAL_ACTION_BACK
+            "home" -> GLOBAL_ACTION_HOME
+            "recents", "recent_apps" -> GLOBAL_ACTION_RECENTS
+            "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
+            "quick_settings" -> GLOBAL_ACTION_QUICK_SETTINGS
+            "lock" -> GLOBAL_ACTION_LOCK_SCREEN
+            "enter", "send", "search" -> {
+                val node = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                    ?: return "No text box is selected, so there is nothing to press Enter in."
+                val ok = node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                return if (ok) "Pressed Enter." else "This text box doesn't take Enter. Tap the Send button instead."
+            }
+            else -> return "Unknown key '$key'."
+        }
+        return if (performGlobalAction(action)) "Pressed $key." else "Couldn't press $key."
+    }
+
+    fun openApp(name: String): String {
+        val q = name.trim()
+        if (q.startsWith("http://") || q.startsWith("https://")) {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(q)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return "Opened $q."
+        }
+        val pm = packageManager
+        val apps = pm.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .map { it to it.loadLabel(pm).toString() }
+        val lower = q.lowercase()
+        val match = apps.firstOrNull { it.second.lowercase() == lower }
+            ?: apps.firstOrNull { it.second.lowercase().startsWith(lower) }
+            ?: apps.firstOrNull { it.second.lowercase().contains(lower) }
+            ?: apps.firstOrNull { it.second.length > 2 && lower.contains(it.second.lowercase()) }
+            ?: return "No app called '$q'. Installed apps: " +
+                apps.map { it.second }.sorted().joinToString(", ").take(2000)
+        val intent = pm.getLaunchIntentForPackage(match.first.activityInfo.packageName)
+            ?: return "Couldn't open ${match.second}."
+        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return "Opened ${match.second}."
+    }
+}

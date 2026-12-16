@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sky</string>
+    <string name="a11y_desc">Sky puts a floating bubble on your screen. When you ask it to do something, it looks at your screen and taps, swipes and types in your apps for you.</string>
+</resources>
