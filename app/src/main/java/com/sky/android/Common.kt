@@ -25,6 +25,8 @@ object Prefs {
     const val ASLEEP = "asleep"
     const val SMART = "smart"
     const val LAST_ERROR = "last_error"
+    const val HISTORY = "history"
+    const val NOTES = "notes"
     /** Anthropic keys only use letters, numbers, - and _. Strip anything else a paste added. */
     fun cleanKey(raw: String) = raw.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
 

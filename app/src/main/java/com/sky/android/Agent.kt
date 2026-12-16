@@ -67,6 +67,10 @@ private const val TOOLS_JSON = """[
   "input_schema":{"type":"object","properties":{"key":{"type":"string","enum":["back","home","recents","notifications","quick_settings","enter"]}},"required":["key"]}},
  {"name":"open_app","description":"Open an installed app by name (e.g. 'Discord', 'Gmail') or a web link.",
   "input_schema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}},
+ {"name":"remember","description":"Save a fact the user wants you to remember for future requests (e.g. 'my brother-in-law is Mike, his email is ...').",
+  "input_schema":{"type":"object","properties":{"fact":{"type":"string"}},"required":["fact"]}},
+ {"name":"forget","description":"Delete saved facts that contain these words.",
+  "input_schema":{"type":"object","properties":{"words":{"type":"string"}},"required":["words"]}},
  {"name":"wait","description":"Wait a few seconds for something to load.",
   "input_schema":{"type":"object","properties":{"seconds":{"type":"number"}},"required":["seconds"]}}
 ]"""
@@ -98,9 +102,16 @@ class Agent(
             val messages = JSONArray()
             val first = JSONArray()
                 .put(JSONObject().put("type", "text").put("text",
-                    "$request\n\n(Open right now: ${svc.currentApp()}. Take a screenshot if you need to see the screen.)"))
+                    recentContext() + request +
+                    "\n\n(Open right now: ${svc.currentApp()}. Take a screenshot if you need to see the screen.)"))
             messages.put(JSONObject().put("role", "user").put("content", first))
             var system = SYSTEM + "\n" + (if (autopilot) RULE_AUTOPILOT else RULE_CAREFUL)
+            val notes = savedNotes()
+            if (notes.length() > 0) {
+                system += "\nThings the user asked you to remember:"
+                for (i in 0 until notes.length()) system += "\n- " + notes.getString(i)
+            }
+            system += "\nIf the user says \"remember ...\", use the remember tool."
             if (remote) system += "\nThis request came from the user's PC, so they may not be " +
                 "looking at the phone. Finish it here and reply with a short summary."
             else if (link != null) system += "\nThe user's Windows PC is linked. When they ask for " +
@@ -145,7 +156,7 @@ class Agent(
             }
             if (stop) Pair("Stopped.", false)
             else if (!finished) Pair("I hit my step limit. Ask again to keep going.", false)
-            else Pair(last.ifEmpty { "Done." }, true)
+            else Pair(last.ifEmpty { "Done." }, true).also { saveHistory(request, it.first) }
         } catch (e: Exception) {
             val full = e.message ?: e.toString()
             val prefs = Prefs.of(svc)
@@ -286,6 +297,22 @@ class Agent(
                     Thread.sleep(900)
                 }
                 "wait" -> Thread.sleep((a.optDouble("seconds", 1.0).coerceIn(0.0, 10.0) * 1000).toLong())
+                "remember" -> {
+                    val n = savedNotes().put(a.getString("fact").take(300))
+                    while (n.length() > 40) n.remove(0)
+                    Prefs.of(svc).edit().putString(Prefs.NOTES, n.toString()).apply()
+                    return out.put("content", "Saved.")
+                }
+                "forget" -> {
+                    val words = a.getString("words").lowercase()
+                    val old = savedNotes()
+                    val kept = JSONArray()
+                    for (i in 0 until old.length()) {
+                        if (!old.getString(i).lowercase().contains(words)) kept.put(old.getString(i))
+                    }
+                    Prefs.of(svc).edit().putString(Prefs.NOTES, kept.toString()).apply()
+                    return out.put("content", "Removed ${old.length() - kept.length()} saved facts.")
+                }
                 "use_pc" -> {
                     val answer = link?.ask(a.getString("task")) { stop }
                     note = if (answer != null) "Your PC says: $answer"
@@ -299,6 +326,30 @@ class Agent(
         return out.put("content", JSONArray()
             .put(JSONObject().put("type", "text").put("text", "$note Here's the screen now."))
             .put(shot()))
+    }
+
+    private fun savedNotes(): JSONArray = try {
+        JSONArray(Prefs.of(svc).getString(Prefs.NOTES, "[]"))
+    } catch (_: Exception) { JSONArray() }
+
+    /** The last few requests from the past 15 minutes, so follow-ups like "send that to Jake too" work. */
+    private fun recentContext(): String {
+        val h = try { JSONArray(Prefs.of(svc).getString(Prefs.HISTORY, "[]")) } catch (_: Exception) { JSONArray() }
+        val cutoff = System.currentTimeMillis() - 15 * 60_000
+        val sb = StringBuilder()
+        for (i in 0 until h.length()) {
+            val e = h.getJSONObject(i)
+            if (e.optLong("t") < cutoff) continue
+            sb.append("User: ").append(e.optString("q")).append("\nYou: ").append(e.optString("a")).append("\n")
+        }
+        return if (sb.isEmpty()) "" else "Earlier just now (for context, already done):\n$sb\nNew request: "
+    }
+
+    private fun saveHistory(q: String, a: String) {
+        val h = try { JSONArray(Prefs.of(svc).getString(Prefs.HISTORY, "[]")) } catch (_: Exception) { JSONArray() }
+        h.put(JSONObject().put("q", q.take(400)).put("a", a.take(400)).put("t", System.currentTimeMillis()))
+        while (h.length() > 3) h.remove(0)
+        Prefs.of(svc).edit().putString(Prefs.HISTORY, h.toString()).apply()
     }
 
     /** Drop older screenshots so each request stays small and cheap. */
