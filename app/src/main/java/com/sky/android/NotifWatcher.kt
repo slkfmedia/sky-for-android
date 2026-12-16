@@ -78,6 +78,41 @@ object Watch {
     }
 }
 
+/** Looks things up on the web (game unlock costs, restaurant menus, prices, facts). */
+object Web {
+    fun lookUp(c: Context, question: String): String {
+        val key = Prefs.cleanKey(Prefs.of(c).getString(Prefs.KEY, "").orEmpty())
+        if (key.isBlank()) return "No API key."
+        val conn = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
+        return try {
+            conn.requestMethod = "POST"; conn.doOutput = true
+            conn.connectTimeout = 20000; conn.readTimeout = 90000
+            conn.setRequestProperty("content-type", "application/json")
+            conn.setRequestProperty("x-api-key", key)
+            conn.setRequestProperty("anthropic-version", "2023-06-01")
+            val body = JSONObject().put("model", "claude-haiku-5-5").put("max_tokens", 1200)
+                .put("system", "Search the web and answer precisely with exact numbers, names and " +
+                    "costs. Be brief: a few sentences or a short list. Today is ${java.time.LocalDate.now()}.")
+                .put("tools", JSONArray().put(JSONObject().put("type", "web_search_20250305")
+                    .put("name", "web_search").put("max_uses", 5)))
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", question)))
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = conn.responseCode
+            val txt = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.readText().orEmpty()
+            if (code !in 200..299) {
+                val msg = try { JSONObject(txt).getJSONObject("error").optString("message") } catch (_: Exception) { "" }
+                return if (msg.contains("not enabled", true))
+                    "Web search is turned off for this Anthropic account. Turn it on in the console under Settings > Capabilities (or Privacy)."
+                else "The web lookup failed ($code). $msg".trim()
+            }
+            val r = JSONObject(txt).getJSONArray("content")
+            (0 until r.length()).map { r.getJSONObject(it) }.filter { it.optString("type") == "text" }
+                .joinToString("") { it.optString("text") }.trim().ifEmpty { "I couldn't find an answer." }
+        } catch (e: Exception) { "The web lookup failed: ${e.message}" } finally { conn.disconnect() }
+    }
+}
+
 /**
  * Sees incoming notifications (texts, Linky, Discord...). Android only lets it run after you
  * turn on "Notification access" for Sky. Nothing is sent anywhere unless a rule matches.

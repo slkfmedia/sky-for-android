@@ -52,6 +52,12 @@ most recent screenshot you were shown.
   described (trim, captions/auto captions, text, zoom, speed, effects, music) and tap Export.
   Never ask questions; choose anything unspecified yourself. Clips saved on the PC are made
   vertical there automatically; for big edits on the PC (DaVinci Resolve), use use_pc.
+- Questions you can't answer from the screen (game unlocks and costs, menus, prices, facts):
+  use look_up, then answer in a sentence or two with the exact numbers. For games, include
+  the game name in the question.
+- "I'm at <restaurant>" or meal planning: look up that restaurant's menu and nutrition and
+  suggest 2 or 3 specific high-protein, healthier orders with rough protein and calories (and
+  easy swaps). Keep the user's saved goals and dislikes in mind.
 - For calendars, use add_event / read_calendar.
 - Messages: "read me texts from Kai" -> watch_messages read; "reply to Kai for me" -> reply;
   "tell me when Sam messages me on Linky" -> notify with app Linky; "watch my sister's and
@@ -129,6 +135,8 @@ private const val TOOLS_JSON = """[
   "input_schema":{"type":"object","properties":{"who":{"type":"string"}},"required":["who"]}},
  {"name":"set_voice","description":"Change Sky's voice. Choices: Sky (default), Smooth guy, Deep movie trailer, Fast rapper, Laid-back, British gent, Aussie mate, Sweet, Sultry, Fierce, Cheerful, British lady, Aussie lady.",
   "input_schema":{"type":"object","properties":{"voice":{"type":"string"}},"required":["voice"]}},
+ {"name":"look_up","description":"Search the web for an answer: game info (unlock costs, tiers, items, e.g. for Rob Run on Steam), restaurant menus and nutrition, prices, hours, facts. Ask one full, specific question.",
+  "input_schema":{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}},
  {"name":"remember","description":"Save a fact the user wants you to remember for future requests (e.g. 'my brother-in-law is Mike, his email is ...').",
   "input_schema":{"type":"object","properties":{"fact":{"type":"string"}},"required":["fact"]}},
  {"name":"forget","description":"Delete saved facts that contain these words.",
@@ -341,6 +349,7 @@ class Agent(
             "open_app" -> "Opening ${a.optString("name")}"
             "wait" -> "Waiting"
             "use_pc" -> "Asking your PC"
+            "look_up" -> "Looking it up"
             "tap_text" -> "Tapping"
             "confirm_payment" -> "Checking with you"
             "send_email" -> "Sending email"
@@ -409,6 +418,7 @@ class Agent(
                     SkyService.instance?.bubbleView?.useVoice()
                     return out.put("content", "Switched to ${p.name}. (She already said hello; just say Done.)")
                 }
+                "look_up" -> return out.put("content", Web.lookUp(svc, a.getString("question")))
                 "watch_messages" -> return out.put("content", Watch.add(svc, Watch.Rule(
                     a.getString("who"), a.optString("app"), a.optString("action", "read"), a.optString("style"))))
                 "stop_watching" -> return out.put("content", Watch.remove(svc, a.getString("who")))
