@@ -226,6 +226,101 @@ class SkyService : AccessibilityService() {
             "Sent." else null
     }
 
+    // ----- email -----
+    /** Open a ready-to-go email (Gmail if installed) and press Send. */
+    fun sendEmail(to: String, subject: String, body: String): String {
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(to)))
+            .putExtra(Intent.EXTRA_EMAIL, arrayOf(to))
+            .putExtra(Intent.EXTRA_SUBJECT, subject)
+            .putExtra(Intent.EXTRA_TEXT, body)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            packageManager.getPackageInfo("com.google.android.gm", 0)
+            intent.setPackage("com.google.android.gm")
+        } catch (_: Exception) { }
+        try { startActivity(intent) } catch (e: Exception) { return "No email app could open: ${e.message}" }
+        repeat(6) {                       // give the email app a moment to open, then send
+            Thread.sleep(700)
+            tapSend()?.let { return "Email sent to $to." }
+        }
+        return "The email is filled in but I couldn't find its Send button. Take a screenshot and tap Send."
+    }
+
+    // ----- calendar -----
+    private fun calendarAllowed(write: Boolean) = checkSelfPermission(
+        if (write) android.Manifest.permission.WRITE_CALENDAR else android.Manifest.permission.READ_CALENDAR
+    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    fun addEvent(title: String, start: String, end: String?, location: String?, notes: String?): String {
+        if (!calendarAllowed(true)) return "Calendar isn't allowed yet. Tell the user to tap \"Allow calendar\" in the Sky app."
+        val zone = java.time.ZoneId.systemDefault()
+        val startMs = try {
+            java.time.LocalDateTime.parse(start).atZone(zone).toInstant().toEpochMilli()
+        } catch (e: Exception) { return "Couldn't read the start time '$start'. Use the format 2026-12-17T15:00." }
+        val endMs = end?.let {
+            try { java.time.LocalDateTime.parse(it).atZone(zone).toInstant().toEpochMilli() } catch (_: Exception) { null }
+        } ?: (startMs + 60 * 60_000)
+        val cal = android.provider.CalendarContract.Calendars.CONTENT_URI
+        var calId = -1L
+        contentResolver.query(cal, arrayOf(
+            android.provider.CalendarContract.Calendars._ID,
+            android.provider.CalendarContract.Calendars.IS_PRIMARY,
+            android.provider.CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL),
+            "${android.provider.CalendarContract.Calendars.VISIBLE} = 1", null, null)?.use { c ->
+            var bestPrimary = false
+            while (c.moveToNext()) {
+                if (c.getInt(2) < android.provider.CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR) continue
+                val primary = c.getInt(1) == 1
+                if (calId < 0 || (primary && !bestPrimary)) { calId = c.getLong(0); bestPrimary = primary }
+            }
+        }
+        if (calId < 0) return "No calendar on this phone can be written to."
+        val v = android.content.ContentValues().apply {
+            put(android.provider.CalendarContract.Events.CALENDAR_ID, calId)
+            put(android.provider.CalendarContract.Events.TITLE, title)
+            put(android.provider.CalendarContract.Events.DTSTART, startMs)
+            put(android.provider.CalendarContract.Events.DTEND, endMs)
+            put(android.provider.CalendarContract.Events.EVENT_TIMEZONE, zone.id)
+            if (!location.isNullOrBlank()) put(android.provider.CalendarContract.Events.EVENT_LOCATION, location)
+            if (!notes.isNullOrBlank()) put(android.provider.CalendarContract.Events.DESCRIPTION, notes)
+        }
+        return try {
+            contentResolver.insert(android.provider.CalendarContract.Events.CONTENT_URI, v)
+            "Added \"$title\" on " + java.time.format.DateTimeFormatter.ofPattern("EEEE MMM d 'at' h:mm a")
+                .format(java.time.Instant.ofEpochMilli(startMs).atZone(zone)) + "."
+        } catch (e: Exception) { "Couldn't add the event: ${e.message}" }
+    }
+
+    fun readCalendar(days: Int): String {
+        if (!calendarAllowed(false)) return "Calendar isn't allowed yet. Tell the user to tap \"Allow calendar\" in the Sky app."
+        val zone = java.time.ZoneId.systemDefault()
+        val from = java.time.LocalDate.now().atStartOfDay(zone).toInstant().toEpochMilli()
+        val to = from + days.coerceIn(1, 31) * 86_400_000L
+        val uri = android.provider.CalendarContract.Instances.CONTENT_URI.buildUpon().also {
+            android.content.ContentUris.appendId(it, from)
+            android.content.ContentUris.appendId(it, to)
+        }.build()
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("EEE MMM d, h:mm a")
+        val sb = StringBuilder()
+        contentResolver.query(uri, arrayOf(
+            android.provider.CalendarContract.Instances.TITLE,
+            android.provider.CalendarContract.Instances.BEGIN,
+            android.provider.CalendarContract.Instances.EVENT_LOCATION,
+            android.provider.CalendarContract.Instances.ALL_DAY), null, null,
+            "${android.provider.CalendarContract.Instances.BEGIN} ASC")?.use { c ->
+            while (c.moveToNext() && sb.length < 4000) {
+                val whenText = if (c.getInt(3) == 1) "all day " +
+                    java.time.format.DateTimeFormatter.ofPattern("EEE MMM d").format(
+                        java.time.Instant.ofEpochMilli(c.getLong(1)).atZone(java.time.ZoneOffset.UTC))
+                    else fmt.format(java.time.Instant.ofEpochMilli(c.getLong(1)).atZone(zone))
+                sb.append("- ").append(whenText).append(": ").append(c.getString(0) ?: "(no title)")
+                c.getString(2)?.takeIf { it.isNotBlank() }?.let { sb.append(" @ ").append(it) }
+                sb.append('\n')
+            }
+        }
+        return if (sb.isEmpty()) "Nothing on the calendar." else sb.toString()
+    }
+
     fun openApp(name: String): String {
         val q = name.trim()
         if (q.startsWith("http://") || q.startsWith("https://")) {

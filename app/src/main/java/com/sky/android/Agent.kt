@@ -27,7 +27,12 @@ most recent screenshot you were shown.
 - To use another AI app (ChatGPT, Claude, Gemini): open it, type the user's question into its
   message box, send it, wait until the answer has finished, then use read_screen and tell the
   user the answer in a sentence or two.
-- For email: fill in the recipient, subject and message, then press Send.
+- The user often says everything in one breath ("email jmoreno at redflamemedia dot com and
+  tell him ..."). Do the whole thing in one go and don't ask follow-up questions when the
+  details are in the request. Turn spoken addresses into real ones ("at" = @, "dot" = .,
+  no spaces). For email, use send_email; write a short subject from the message.
+- For calendars, use add_event / read_calendar. For fitness, notes and other apps, open the
+  app and enter what the user said.
 - When the user asks you to send, text, message, reply, post or email something, finish the
   job: actually press Send and check it went through. Never leave it as an unsent draft.
 - To scroll down a page, swipe upward (from lower on the screen to higher).
@@ -67,6 +72,12 @@ private const val TOOLS_JSON = """[
   "input_schema":{"type":"object","properties":{"key":{"type":"string","enum":["back","home","recents","notifications","quick_settings","enter"]}},"required":["key"]}},
  {"name":"open_app","description":"Open an installed app by name (e.g. 'Discord', 'Gmail') or a web link.",
   "input_schema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}},
+ {"name":"send_email","description":"Send an email in one step (opens the email app filled in and presses Send). Use this for any email request.",
+  "input_schema":{"type":"object","properties":{"to":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string"}},"required":["to","subject","body"]}},
+ {"name":"add_event","description":"Add an event to the phone's calendar (syncs to Google Calendar). Times are local, like 2026-12-17T15:00.",
+  "input_schema":{"type":"object","properties":{"title":{"type":"string"},"start":{"type":"string"},"end":{"type":"string"},"location":{"type":"string"},"notes":{"type":"string"}},"required":["title","start"]}},
+ {"name":"read_calendar","description":"List calendar events from today for the next N days.",
+  "input_schema":{"type":"object","properties":{"days":{"type":"number"}},"required":["days"]}},
  {"name":"remember","description":"Save a fact the user wants you to remember for future requests (e.g. 'my brother-in-law is Mike, his email is ...').",
   "input_schema":{"type":"object","properties":{"fact":{"type":"string"}},"required":["fact"]}},
  {"name":"forget","description":"Delete saved facts that contain these words.",
@@ -112,6 +123,8 @@ class Agent(
                 for (i in 0 until notes.length()) system += "\n- " + notes.getString(i)
             }
             system += "\nIf the user says \"remember ...\", use the remember tool."
+            system += "\nRight now it is " + java.time.ZonedDateTime.now().format(
+                java.time.format.DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy, h:mm a")) + "."
             if (remote) system += "\nThis request came from the user's PC, so they may not be " +
                 "looking at the phone. Finish it here and reply with a short summary."
             else if (link != null) system += "\nThe user's Windows PC is linked. When they ask for " +
@@ -277,6 +290,8 @@ class Agent(
             "open_app" -> "Opening ${a.optString("name")}"
             "wait" -> "Waiting"
             "use_pc" -> "Asking your PC"
+            "send_email" -> "Sending email"
+            "add_event", "read_calendar" -> "Checking your calendar"
             else -> "Working"
         })
 
@@ -313,6 +328,12 @@ class Agent(
                     Prefs.of(svc).edit().putString(Prefs.NOTES, kept.toString()).apply()
                     return out.put("content", "Removed ${old.length() - kept.length()} saved facts.")
                 }
+                "send_email" -> note = svc.sendEmail(a.getString("to"),
+                    a.optString("subject"), a.optString("body"))
+                "add_event" -> return out.put("content", svc.addEvent(a.getString("title"),
+                    a.getString("start"), a.optString("end").ifBlank { null },
+                    a.optString("location").ifBlank { null }, a.optString("notes").ifBlank { null }))
+                "read_calendar" -> return out.put("content", svc.readCalendar(a.optInt("days", 1)))
                 "use_pc" -> {
                     val answer = link?.ask(a.getString("task")) { stop }
                     note = if (answer != null) "Your PC says: $answer"
