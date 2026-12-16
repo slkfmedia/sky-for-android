@@ -57,7 +57,10 @@ class VoiceService : Service() {
     @Volatile private var running = false
     @Volatile var listening = false
         private set
-    @Volatile private var listenUntil = 0L
+    private val heard = StringBuilder()
+    @Volatile private var listenStart = 0L
+    @Volatile private var lastSpeech = 0L
+    @Volatile private var talkingNow = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -89,14 +92,45 @@ class VoiceService : Service() {
     private fun bubble(): Bubble? = SkyService.instance?.bubbleView
 
     /** Tapping the bubble: skip the wake word and listen right away. */
-    fun listenNow() {
+    fun listenNow(startWith: String = "") {
+        synchronized(heard) {
+            heard.setLength(0)
+            heard.append(startWith)
+        }
+        listenStart = System.currentTimeMillis()
+        lastSpeech = if (startWith.isNotBlank()) listenStart else 0L
+        talkingNow = false
         listening = true
-        listenUntil = System.currentTimeMillis() + 10_000
-        main.post { bubble()?.voiceStatus("Listening…") }
+        main.post { bubble()?.voiceStatus(if (startWith.isBlank()) "Listening…" else startWith) }
     }
 
     fun cancelListening() {
         listening = false
+    }
+
+    /** Decide whether you've finished talking (runs on every bit of audio). */
+    private fun checkDone(b: Bubble) {
+        if (!listening) return
+        val now = System.currentTimeMillis()
+        val text = synchronized(heard) { heard.toString().trim() }
+        when {
+            // Nothing said at all after "Sky"
+            text.isEmpty() && lastSpeech == 0L && now - listenStart > 8_000 -> {
+                listening = false
+                main.post { b.voiceIdle() }
+            }
+            // You said something, then stayed quiet for ~1.8 seconds: that's the request
+            text.isNotEmpty() && !talkingNow && lastSpeech > 0 && now - lastSpeech > 1_800 -> finish(b)
+            // Safety limit for very long requests
+            now - listenStart > 30_000 -> finish(b)
+        }
+    }
+
+    private fun finish(b: Bubble) {
+        listening = false
+        val command = synchronized(heard) { heard.toString().trim() }
+        if (command.isBlank()) main.post { b.voiceIdle() }
+        else main.post { b.submitVoice(command) }
     }
 
     private fun notification(): Notification {
@@ -174,20 +208,20 @@ class VoiceService : Service() {
                     rec.reset()
                     continue
                 }
-                if (listening && System.currentTimeMillis() > listenUntil) {
-                    listening = false
-                    main.post { b.voiceIdle() }
-                }
                 if (rec.acceptWaveForm(buf, n)) {
+                    talkingNow = false
                     val text = JSONObject(rec.result).optString("text")
                     if (text.isNotBlank()) handle(text, b)
                 } else if (listening) {
                     val partial = JSONObject(rec.partialResult).optString("partial")
-                    if (partial.isNotBlank()) {
-                        listenUntil = System.currentTimeMillis() + 10_000
-                        main.post { b.voiceStatus(partial) }
+                    talkingNow = partial.isNotBlank()
+                    if (talkingNow) {
+                        lastSpeech = System.currentTimeMillis()
+                        val sofar = synchronized(heard) { heard.toString() }
+                        main.post { b.voiceStatus("$sofar $partial".trim()) }
                     }
                 }
+                checkDone(b)
             }
         } catch (_: Exception) {
         } finally {
@@ -205,20 +239,18 @@ class VoiceService : Service() {
             if (at >= 0 && words.any { it == "stop" || it == "cancel" }) main.post { b.stopTask() }
             return
         }
-        val command = when {
-            listening -> (if (at >= 0) words.drop(at + 1) else words).joinToString(" ")
-            at >= 0 -> {
-                val rest = words.drop(at + 1)
-                if (rest.size < 2) {
-                    listenNow()                    // just "Sky": wait for the request
-                    return
-                }
-                rest.joinToString(" ")
+        if (listening) {
+            // Keep adding what you say until you pause; drop a repeated "Sky" at the start.
+            val part = (if (at in 0..1) words.drop(at + 1) else words).joinToString(" ")
+            if (part.isNotBlank()) {
+                synchronized(heard) { heard.append(' ').append(part) }
+                lastSpeech = System.currentTimeMillis()
+                val sofar = synchronized(heard) { heard.toString().trim() }
+                main.post { b.voiceStatus(sofar) }
             }
-            else -> return
+        } else if (at >= 0) {
+            // "Sky" heard: start listening, keeping anything said right after it.
+            listenNow(words.drop(at + 1).joinToString(" "))
         }
-        listening = false
-        if (command.isNotBlank()) main.post { b.submitVoice(command) }
-        else main.post { b.voiceIdle() }
     }
 }
