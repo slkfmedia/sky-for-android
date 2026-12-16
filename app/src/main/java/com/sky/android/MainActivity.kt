@@ -89,6 +89,10 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO,
                 Manifest.permission.POST_NOTIFICATIONS), 1)
         })
+        col.addView(button("Allow fast texting (contacts + SMS)") {
+            requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS,
+                Manifest.permission.SEND_SMS), 2)
+        })
         micStatus = label("", 13f, C.MUTED)
         col.addView(micStatus)
         voiceStatus = label("", 13f, C.MUTED)

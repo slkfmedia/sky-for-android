@@ -472,6 +472,7 @@ class Bubble(private val svc: SkyService) {
             if (pill.visibility == View.VISIBLE) collapse()
             mini.busy = false
             mini.flash(C.DONE)
+            if (byVoice && done.startsWith("Texted")) say(done)   // read back what was sent
             return
         }
         busy = true
@@ -504,6 +505,48 @@ class Bubble(private val svc: SkyService) {
         main.postDelayed({ speaking = false }, 2500L + text.length * 90L)
     }
 
+    /**
+     * "Text Mom saying I'm on my way": find the contact and send the text message
+     * directly, in about a second. Returns null (so the AI handles it) if anything's unclear.
+     */
+    private fun quickText(original: String): String? {
+        val m = Regex(
+            "^(?:please\\s+)?(?:send\\s+(?:a\\s+)?(?:text|text message|sms)\\s+to|text)\\s+" +
+            "(.+?)\\s*[,:]?\\s+(?:saying|that says|and say|and tell (?:him|her|them)|telling (?:him|her|them)|that)\\s+(.+)$",
+            RegexOption.IGNORE_CASE).find(original.trim()) ?: return null
+        val name = m.groupValues[1].trim()
+        val body = m.groupValues[2].trim().replaceFirstChar { it.uppercase() }
+        if (name.isEmpty() || body.isEmpty() || name.split(" ").size > 3) return null
+        if (svc.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED ||
+            svc.checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return null
+        val (who, number) = findContact(name) ?: return null
+        return try {
+            @Suppress("DEPRECATION")
+            val sms = svc.getSystemService(android.telephony.SmsManager::class.java)
+                ?: android.telephony.SmsManager.getDefault()
+            sms.sendMultipartTextMessage(number, null, sms.divideMessage(body), null, null)
+            "Texted $who: $body"
+        } catch (_: Exception) { null }
+    }
+
+    private fun findContact(name: String): Pair<String, String>? {
+        val uri = android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+        val cols = arrayOf(
+            android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER)
+        val found = mutableListOf<Pair<String, String>>()
+        try {
+            svc.contentResolver.query(uri, cols,
+                "${cols[0]} LIKE ?", arrayOf("%$name%"), null)?.use { c ->
+                while (c.moveToNext()) found.add(c.getString(0) to c.getString(1))
+            }
+        } catch (_: Exception) { return null }
+        if (found.isEmpty()) return null
+        found.firstOrNull { it.first.equals(name, true) }?.let { return it }
+        // only send if every match is the same person; otherwise let the AI ask
+        return if (found.map { it.first }.distinct().size == 1) found.first() else null
+    }
+
     /** Handles everyday one-step commands on the spot. Returns null if it needs the AI. */
     private fun quick(text: String): String? {
         var t = text.lowercase().trim().trimEnd('.', '!', '?')
@@ -517,6 +560,7 @@ class Bubble(private val svc: SkyService) {
                 return svc.press("notifications")
             "recent apps", "show recent apps", "recents" -> return svc.press("recents")
         }
+        quickText(text)?.let { return it }
         if (" and " in t || " then " in t || " to " in t.removePrefix("go to ")) return null
         val m = Regex("^(open|launch|start|pull up|bring up|go to)\\s+(up\\s+)?(the\\s+|my\\s+)?(.+?)(\\s+app)?$")
             .find(t) ?: return null

@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
 private const val FAST_MODEL = "claude-haiku-5-5"     // quick everyday model
 private const val SMART_MODEL = "claude-sonnet-5-5"   // slower, for harder jobs
 private const val MAX_STEPS = 40
-private const val MAX_EDGE = 1280
+private const val MAX_EDGE = 1024
 private const val KEEP_IMAGES = 3
 
 private const val SYSTEM = """You are Sky, a helper running on the user's Android phone. You can see the
@@ -188,7 +188,7 @@ class Agent(
             conn.setRequestProperty("anthropic-version", "2023-06-01")
             val body = JSONObject()
                 .put("model", model)
-                .put("max_tokens", 1500)
+                .put("max_tokens", 800)
                 .put("system", system)
                 .put("tools", tools)
                 .put("messages", messages)
@@ -273,7 +273,7 @@ class Agent(
                 "press" -> note = svc.press(a.getString("key"))
                 "open_app" -> {
                     note = svc.openApp(a.getString("name"))
-                    Thread.sleep(1200)
+                    Thread.sleep(900)
                 }
                 "wait" -> Thread.sleep((a.optDouble("seconds", 1.0).coerceIn(0.0, 10.0) * 1000).toLong())
                 "use_pc" -> {
@@ -285,7 +285,7 @@ class Agent(
         } catch (e: Exception) {
             note = "That didn't work: ${e.message}"
         }
-        Thread.sleep(350)   // let the screen update
+        Thread.sleep(250)   // let the screen update
         return out.put("content", JSONArray()
             .put(JSONObject().put("type", "text").put("text", "$note Here's the screen now."))
             .put(shot()))
