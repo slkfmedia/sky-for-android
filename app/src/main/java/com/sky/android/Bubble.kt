@@ -302,6 +302,20 @@ class Bubble(private val svc: SkyService) {
 
     fun submitVoice(text: String) = submit(text, true)
 
+    fun announce(text: String) {
+        main.post {
+            mini.flash(C.DONE)
+            say(text)
+        }
+    }
+
+    fun sayRoutine() {
+        main.post {
+            mini.flash(C.DONE)
+            say(Routine.spoken(svc))
+        }
+    }
+
     // ----- safety check before an email or payment goes out -----
     @Volatile private var confirmCancel: (() -> Unit)? = null
     @Volatile private var compactNow = false
@@ -653,6 +667,11 @@ class Bubble(private val svc: SkyService) {
             "show notifications", "open notifications", "notifications" ->
                 return svc.press("notifications")
             "recent apps", "show recent apps", "recents" -> return svc.press("recents")
+            "good morning", "morning routine", "my morning routine", "what's my routine",
+            "what's my morning routine", "read my routine" -> {
+                sayRoutine()
+                return "Read your routine."
+            }
             "send", "send it", "send that", "hit send", "press send", "send the message",
             "send message", "send the text", "send this", "go ahead and send it", "go ahead and send" ->
                 return svc.tapSend()

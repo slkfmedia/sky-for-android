@@ -142,6 +142,41 @@ class MainActivity : Activity() {
         linkStatus = label("", 13f, C.MUTED)
         col.addView(linkStatus)
 
+        // Morning routine
+        col.addView(heading("Morning routine"))
+        col.addView(label("Sky reads this out loud every morning and shows it as a checklist. " +
+            "You can also change it by voice: \u201CSky, set my morning routine for 6:30.\u201D", 14f, C.MUTED))
+        val timeBox = EditText(this).apply {
+            hint = "07:00"
+            setText(Routine.time(this@MainActivity))
+            setTextColor(C.TEXT); setHintTextColor(C.MUTED)
+            background = box(C.PILL); setPadding(px(14), px(12), px(14), px(12))
+        }
+        col.addView(timeBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        val itemsBox = EditText(this).apply {
+            setText(Routine.baseItems(this@MainActivity).joinToString("\n"))
+            minLines = 4
+            setTextColor(C.TEXT); setHintTextColor(C.MUTED)
+            background = box(C.PILL); setPadding(px(14), px(12), px(14), px(12))
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = px(8) }
+        }
+        col.addView(itemsBox)
+        val weekdaysSwitch = Switch(this).apply {
+            text = "Weekdays only (skip Saturday and Sunday)"
+            setTextColor(C.TEXT); textSize = 15f
+            isChecked = Routine.weekdaysOnly(this@MainActivity)
+        }
+        col.addView(weekdaysSwitch, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = px(8) })
+        col.addView(button("Save routine") {
+            val t = timeBox.text.toString().trim().let { if (it.length == 4 && it[1] == ':') "0$it" else it }
+            try { java.time.LocalTime.parse(t) } catch (_: Exception) {
+                Toast.makeText(this, "Use a time like 06:30 or 18:45", Toast.LENGTH_LONG).show(); return@button
+            }
+            Routine.save(this, t, itemsBox.text.toString().lines().filter { it.isNotBlank() },
+                if (weekdaysSwitch.isChecked) "weekdays" else "every day")
+            Toast.makeText(this, "Saved. Sky will read it every day at $t", Toast.LENGTH_SHORT).show()
+        })
+
         // Autopilot
         col.addView(heading("Autopilot"))
         col.addView(Switch(this).apply {
@@ -178,6 +213,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        Routine.schedule(this)
+        Reminders.scheduleAll(this)
         refresh()
         startVoiceIfWanted()
         main.postDelayed(ticker, 2000)

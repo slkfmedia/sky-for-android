@@ -27,6 +27,12 @@ object Prefs {
     const val LAST_ERROR = "last_error"
     const val HISTORY = "history"
     const val NOTES = "notes"
+    const val ROUTINE_TIME = "routine_time"
+    const val ROUTINE_ITEMS = "routine_items"
+    const val ROUTINE_ON = "routine_on"
+    const val ROUTINE_DAYS = "routine_days"
+    const val ROUTINE_EXTRA = "routine_extra"
+    const val REMINDERS = "reminders"
     /** Anthropic keys only use letters, numbers, - and _. Strip anything else a paste added. */
     fun cleanKey(raw: String) = raw.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
 

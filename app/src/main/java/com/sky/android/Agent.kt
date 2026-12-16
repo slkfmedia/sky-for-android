@@ -47,7 +47,13 @@ most recent screenshot you were shown.
   the PC: send it to use_pc. Twitch raids: use use_pc if linked; otherwise in the Twitch app,
   type /raid <streamer> in the stream chat, send it, then tap Raid Now. If they say "raid
   someone from <group>", use the saved facts to find who is in that group.
-- For calendars, use add_event / read_calendar. For fitness, notes and other apps, open the
+- For calendars, use add_event / read_calendar.
+- Morning routine: when the user describes it or changes its time, steps or days, use
+  set_routine. "Tomorrow morning remind me to ..." = add_to_routine for tomorrow's date.
+- Reminders: "remind me ...", "I'm streaming at 7", "don't let me forget ..." = set_reminder
+  (15-minute heads-up for streams and appointments). Also add stream times to the calendar
+  if the user says it's a scheduled stream.
+- Don't ask the user questions. If something isn't specified, make a sensible choice and do it. For fitness, notes and other apps, open the
   app and enter what the user said.
 - When the user asks you to send, text, message, reply, post or email something, finish the
   job: actually press Send and check it went through. Never leave it as an unsent draft.
@@ -98,6 +104,15 @@ private const val TOOLS_JSON = """[
   "input_schema":{"type":"object","properties":{"label":{"type":"string"}},"required":["label"]}},
  {"name":"confirm_payment","description":"REQUIRED right before the final tap that sends money. Shows the user who and how much for a few seconds so they can cancel. Returns whether to go ahead.",
   "input_schema":{"type":"object","properties":{"recipient":{"type":"string"},"amount":{"type":"string"}},"required":["recipient","amount"]}},
+ {"name":"set_routine","description":"Set or change the user's morning routine: the time (24-hour, like 06:30) Sky reads it out, the list of steps, and days ('weekdays' or 'every day').",
+  "input_schema":{"type":"object","properties":{"time":{"type":"string"},"items":{"type":"array","items":{"type":"string"}},"days":{"type":"string","enum":["weekdays","every day"]}}}},
+ {"name":"add_to_routine","description":"Add a step to the morning routine for ONE day only (e.g. 'bring my laptop' tomorrow). Date like 2026-12-17.",
+  "input_schema":{"type":"object","properties":{"item":{"type":"string"},"date":{"type":"string"}},"required":["item","date"]}},
+ {"name":"set_reminder","description":"Remind the user out loud (and with a notification). 'at' is the event time, like 2026-12-17T19:00. For events like streams, meetings or appointments use minutes_before 15 unless the user says otherwise.",
+  "input_schema":{"type":"object","properties":{"text":{"type":"string"},"at":{"type":"string"},"minutes_before":{"type":"number"},"repeat":{"type":"string","enum":["none","daily","weekdays","weekly"]}},"required":["text","at"]}},
+ {"name":"list_reminders","description":"List the user's reminders.","input_schema":{"type":"object","properties":{}}},
+ {"name":"cancel_reminder","description":"Cancel reminders whose text contains these words.",
+  "input_schema":{"type":"object","properties":{"words":{"type":"string"}},"required":["words"]}},
  {"name":"remember","description":"Save a fact the user wants you to remember for future requests (e.g. 'my brother-in-law is Mike, his email is ...').",
   "input_schema":{"type":"object","properties":{"fact":{"type":"string"}},"required":["fact"]}},
  {"name":"forget","description":"Delete saved facts that contain these words.",
@@ -365,6 +380,28 @@ class Agent(
                     a.getString("start"), a.optString("end").ifBlank { null },
                     a.optString("location").ifBlank { null }, a.optString("notes").ifBlank { null }))
                 "read_calendar" -> return out.put("content", svc.readCalendar(a.optInt("days", 1)))
+                "set_routine" -> {
+                    val items = a.optJSONArray("items")?.let { arr -> (0 until arr.length()).map { arr.getString(it) } }
+                    Routine.save(svc, a.optString("time").ifBlank { null }, items, a.optString("days").ifBlank { null })
+                    return out.put("content", "Saved. Sky will read it every day at ${Routine.time(svc)}: " +
+                        Routine.items(svc).joinToString(", "))
+                }
+                "add_to_routine" -> {
+                    val d = try { java.time.LocalDate.parse(a.getString("date")) }
+                            catch (_: Exception) { java.time.LocalDate.now().plusDays(1) }
+                    Routine.addExtra(svc, d, a.getString("item"))
+                    return out.put("content", "Added \"${a.getString("item")}\" to the routine for $d.")
+                }
+                "set_reminder" -> {
+                    val at = try {
+                        java.time.LocalDateTime.parse(a.getString("at"))
+                            .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                    } catch (_: Exception) { return out.put("content", "Couldn't read the time. Use 2026-12-17T19:00.") }
+                    return out.put("content", Reminders.add(svc, a.getString("text"), at,
+                        a.optInt("minutes_before", 0), a.optString("repeat", "none").ifBlank { "none" }))
+                }
+                "list_reminders" -> return out.put("content", Reminders.list(svc))
+                "cancel_reminder" -> return out.put("content", Reminders.cancel(svc, a.getString("words")))
                 "use_pc" -> {
                     val answer = link?.ask(a.getString("task")) { stop }
                     note = if (answer != null) "Your PC says: $answer"
