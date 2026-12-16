@@ -10,9 +10,10 @@ import java.net.URL
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private const val MODEL = "claude-sonnet-5-5"
+private const val FAST_MODEL = "claude-haiku-5-5"     // quick everyday model
+private const val SMART_MODEL = "claude-sonnet-5-5"   // slower, for harder jobs
 private const val MAX_STEPS = 40
-private const val MAX_EDGE = 1568
+private const val MAX_EDGE = 1280
 private const val KEEP_IMAGES = 3
 
 private const val SYSTEM = """You are Sky, a helper running on the user's Android phone. You can see the
@@ -26,7 +27,8 @@ most recent screenshot you were shown.
 - To scroll down a page, swipe upward (from lower on the screen to higher).
 - Your own floating bubble is hidden from screenshots; never tap it.
 - If the user only asks a question about what's on screen, just answer it.
-- Keep replies short and friendly: they may be read out loud."""
+- Be fast: use as few steps as possible and don't take screenshots you don't need.
+- Keep replies to one short sentence: they are read out loud."""
 
 private const val RULE_CAREFUL = """Before anything risky or hard to undo (sending a message or email, buying
 something, deleting things, entering passwords or payment details), stop and ask the user
@@ -75,6 +77,7 @@ class Agent(
     @Volatile var stop = false
     private var scale = 1f
     private val link = svc.link
+    private val model = if (Prefs.of(svc).getBoolean(Prefs.SMART, false)) SMART_MODEL else FAST_MODEL
     private val tools = JSONArray(TOOLS_JSON).also {
         if (!remote && link != null) it.put(JSONObject(USE_PC_JSON))
     }
@@ -84,8 +87,8 @@ class Agent(
         return try {
             val messages = JSONArray()
             val first = JSONArray()
-                .put(JSONObject().put("type", "text").put("text", request))
-                .put(shot())
+                .put(JSONObject().put("type", "text").put("text",
+                    "$request\n\n(Open right now: ${svc.currentApp()}. Take a screenshot if you need to see the screen.)"))
             messages.put(JSONObject().put("role", "user").put("content", first))
             var system = SYSTEM + "\n" + (if (autopilot) RULE_AUTOPILOT else RULE_CAREFUL)
             if (remote) system += "\nThis request came from the user's PC, so they may not be " +
@@ -167,7 +170,7 @@ class Agent(
             conn.setRequestProperty("x-api-key", key)
             conn.setRequestProperty("anthropic-version", "2023-06-01")
             val body = JSONObject()
-                .put("model", MODEL)
+                .put("model", model)
                 .put("max_tokens", 1500)
                 .put("system", system)
                 .put("tools", tools)
@@ -204,7 +207,7 @@ class Agent(
         val small = if (scale > 1f) Bitmap.createScaledBitmap(
             bmp, (bmp.width / scale).roundToInt(), (bmp.height / scale).roundToInt(), true) else bmp
         val out = ByteArrayOutputStream()
-        small.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        small.compress(Bitmap.CompressFormat.JPEG, 70, out)
         val data = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         return JSONObject().put("type", "image").put("source", JSONObject()
             .put("type", "base64").put("media_type", "image/jpeg").put("data", data))
@@ -245,7 +248,7 @@ class Agent(
                 "press" -> note = svc.press(a.getString("key"))
                 "open_app" -> {
                     note = svc.openApp(a.getString("name"))
-                    Thread.sleep(1800)
+                    Thread.sleep(1200)
                 }
                 "wait" -> Thread.sleep((a.optDouble("seconds", 1.0).coerceIn(0.0, 10.0) * 1000).toLong())
                 "use_pc" -> {
@@ -257,7 +260,7 @@ class Agent(
         } catch (e: Exception) {
             note = "That didn't work: ${e.message}"
         }
-        Thread.sleep(700)   // let the screen update
+        Thread.sleep(350)   // let the screen update
         return out.put("content", JSONArray()
             .put(JSONObject().put("type", "text").put("text", "$note Here's the screen now."))
             .put(shot()))

@@ -130,6 +130,14 @@ class SkyService : AccessibilityService() {
         for (i in 0 until n.childCount) n.getChild(i)?.let { dump(it, depth + 1, sb, scale) }
     }
 
+    /** Name of the app on screen right now. */
+    fun currentApp(): String {
+        val pkg = rootInActiveWindow?.packageName?.toString() ?: return "unknown"
+        return try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: Exception) { pkg }
+    }
+
     // ----- doing -----
     private fun gesture(path: Path, durationMs: Long): Boolean {
         val latch = CountDownLatch(1)

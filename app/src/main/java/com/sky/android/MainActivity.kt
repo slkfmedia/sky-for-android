@@ -128,6 +128,13 @@ class MainActivity : Activity() {
             isChecked = prefs.getBoolean(Prefs.AUTOPILOT, true)
             setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(Prefs.AUTOPILOT, on).apply() }
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        col.addView(Switch(this).apply {
+            text = "Smarter mode: better at hard jobs, but slower"
+            setTextColor(C.TEXT)
+            textSize = 15f
+            isChecked = prefs.getBoolean(Prefs.SMART, false)
+            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(Prefs.SMART, on).apply() }
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = px(10) })
         col.addView(label("To stop Sky at any time, tap the red square in its bubble.",
             13f, C.MUTED).apply { setPadding(0, px(10), 0, 0) })
 

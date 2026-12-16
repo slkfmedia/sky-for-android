@@ -407,6 +407,14 @@ class Bubble(private val svc: SkyService) {
             return
         }
         input.setText("")
+        // Simple commands ("open Discord", "go home") happen instantly, no AI needed.
+        quick(text)?.let { done ->
+            remoteId?.let { svc.link?.reply(it, done) }
+            if (pill.visibility == View.VISIBLE) collapse()
+            mini.busy = false
+            mini.flash(C.DONE)
+            return
+        }
         busy = true
         val compact = byVoice || remoteId != null   // spoken requests stay a small glowing bubble
         if (compact) showCompactBusy() else showBusy("Looking at your screen…")
@@ -425,9 +433,38 @@ class Bubble(private val svc: SkyService) {
                 } else {
                     showReply(reply, ok)
                 }
-                if (byVoice) tts?.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "sky")
+                if (byVoice) say(reply)
             }
         }.start()
+    }
+
+    private fun say(text: String) {
+        speaking = true
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "sky")
+        // safety net so listening always comes back, even if the voice never reports "done"
+        main.postDelayed({ speaking = false }, 2500L + text.length * 90L)
+    }
+
+    /** Handles everyday one-step commands on the spot. Returns null if it needs the AI. */
+    private fun quick(text: String): String? {
+        var t = text.lowercase().trim().trimEnd('.', '!', '?')
+        for (p in listOf("please ", "can you ", "could you ", "hey ")) t = t.removePrefix(p)
+        t = t.trim()
+        when (t) {
+            "go home", "home", "home screen", "go to the home screen", "go to home screen" ->
+                return svc.press("home")
+            "go back", "back" -> return svc.press("back")
+            "show notifications", "open notifications", "notifications" ->
+                return svc.press("notifications")
+            "recent apps", "show recent apps", "recents" -> return svc.press("recents")
+        }
+        if (" and " in t || " then " in t || " to " in t.removePrefix("go to ")) return null
+        val m = Regex("^(open|launch|start|pull up|bring up|go to)\\s+(up\\s+)?(the\\s+|my\\s+)?(.+?)(\\s+app)?$")
+            .find(t) ?: return null
+        val name = m.groupValues[4].trim()
+        if (name.isEmpty() || name.split(" ").size > 3) return null
+        val r = svc.openApp(name)
+        return if (r.startsWith("Opened")) r else null
     }
 
     fun setStatus(s: String) {
@@ -441,7 +478,7 @@ class Bubble(private val svc: SkyService) {
             params.flags = params.flags or WLP.FLAG_NOT_TOUCHABLE
             wm.updateViewLayout(root, params)
         }
-        Thread.sleep(150)
+        Thread.sleep(60)
         try {
             return block()
         } finally {
