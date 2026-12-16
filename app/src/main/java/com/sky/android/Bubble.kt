@@ -119,6 +119,7 @@ class Bubble(private val svc: SkyService) {
         onTap(send) { submit(input.text.toString(), false) }
         onTap(stopBtn) { stopTask() }
         onTap(close) {
+            confirmCancel?.let { it(); return@onTap }   // cancel an email/payment about to go out
             recognizer?.cancel()
             VoiceService.instance?.cancelListening()
             collapse()
@@ -300,6 +301,36 @@ class Bubble(private val svc: SkyService) {
     }
 
     fun submitVoice(text: String) = submit(text, true)
+
+    // ----- safety check before an email or payment goes out -----
+    @Volatile private var confirmCancel: (() -> Unit)? = null
+    @Volatile private var compactNow = false
+
+    /**
+     * Shows e.g. "Emailing jmoreno@redflamemedia.com" for a few seconds with an X to cancel.
+     * Called from the worker thread. Returns false if the user tapped X.
+     */
+    fun confirm(text: String, seconds: Int): Boolean {
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val shown = CountDownLatch(1)
+        main.post {
+            expand(false)
+            orb.busy = false
+            showText("$text\nTap \u2715 to cancel")
+            buttons(close)
+            confirmCancel = { cancelled.set(true) }
+            shown.countDown()
+        }
+        shown.await(2, TimeUnit.SECONDS)
+        val end = System.currentTimeMillis() + seconds * 1000L
+        while (System.currentTimeMillis() < end && !cancelled.get()) Thread.sleep(100)
+        val ok = !cancelled.get()
+        main.post {
+            confirmCancel = null
+            if (compactNow) { collapse(); mini.busy = busy } else if (busy) showBusy(if (ok) "Sending\u2026" else "Cancelled")
+        }
+        return ok
+    }
 
     /**
      * After "Sky": beep, then listen with Google's speech recognition, which is much
@@ -539,6 +570,7 @@ class Bubble(private val svc: SkyService) {
         }
         busy = true
         val compact = byVoice || remoteId != null   // spoken requests stay a small glowing bubble
+        compactNow = compact
         if (compact) showCompactBusy() else showBusy("Looking at your screen…")
         val a = Agent(svc, this, key, Prefs.of(svc).getBoolean(Prefs.AUTOPILOT, true),
                       remote = remoteId != null)

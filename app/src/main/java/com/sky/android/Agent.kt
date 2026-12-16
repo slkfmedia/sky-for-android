@@ -36,6 +36,13 @@ most recent screenshot you were shown.
   chat or item by name (use read_screen; scroll or use the app's search if it isn't visible),
   then type the user's instruction into that app's message box and send it. Pass the user's
   words along as they said them.
+- Prefer tap_text when you know a button's label; it is faster than coordinates.
+- Some apps (Cash App, payment apps, calculators) use an on-screen number pad, not a text
+  box. To enter an amount there, tap each digit with tap_text ("5", "0", ".").
+- Money: when the user asks to send money (e.g. Cash App), fill in the person and amount, call
+  confirm_payment right before the final Pay/Send tap, and only tap it if it says go ahead.
+- Claude app: chats, projects and artifacts are in the side menu (tap the menu icon at the top
+  left); find the one the user named and open it.
 - For calendars, use add_event / read_calendar. For fitness, notes and other apps, open the
   app and enter what the user said.
 - When the user asks you to send, text, message, reply, post or email something, finish the
@@ -83,6 +90,10 @@ private const val TOOLS_JSON = """[
   "input_schema":{"type":"object","properties":{"title":{"type":"string"},"start":{"type":"string"},"end":{"type":"string"},"location":{"type":"string"},"notes":{"type":"string"}},"required":["title","start"]}},
  {"name":"read_calendar","description":"List calendar events from today for the next N days.",
   "input_schema":{"type":"object","properties":{"days":{"type":"number"}},"required":["days"]}},
+ {"name":"tap_text","description":"Tap a button or item by its visible label, e.g. 'Send', 'Pay', '5', a contact's or project's name. Faster and more precise than tapping coordinates.",
+  "input_schema":{"type":"object","properties":{"label":{"type":"string"}},"required":["label"]}},
+ {"name":"confirm_payment","description":"REQUIRED right before the final tap that sends money. Shows the user who and how much for a few seconds so they can cancel. Returns whether to go ahead.",
+  "input_schema":{"type":"object","properties":{"recipient":{"type":"string"},"amount":{"type":"string"}},"required":["recipient","amount"]}},
  {"name":"remember","description":"Save a fact the user wants you to remember for future requests (e.g. 'my brother-in-law is Mike, his email is ...').",
   "input_schema":{"type":"object","properties":{"fact":{"type":"string"}},"required":["fact"]}},
  {"name":"forget","description":"Delete saved facts that contain these words.",
@@ -295,6 +306,8 @@ class Agent(
             "open_app" -> "Opening ${a.optString("name")}"
             "wait" -> "Waiting"
             "use_pc" -> "Asking your PC"
+            "tap_text" -> "Tapping"
+            "confirm_payment" -> "Checking with you"
             "send_email" -> "Sending email"
             "add_event", "read_calendar" -> "Checking your calendar"
             else -> "Working"
@@ -333,6 +346,15 @@ class Agent(
                     Prefs.of(svc).edit().putString(Prefs.NOTES, kept.toString()).apply()
                     return out.put("content", "Removed ${old.length() - kept.length()} saved facts.")
                 }
+                "tap_text" -> {
+                    val label = a.getString("label")
+                    note = if (ui.hidden { svc.tapText(label) }) "Tapped \"$label\"."
+                           else "Couldn't find \"$label\" on screen. Use read_screen or a screenshot."
+                }
+                "confirm_payment" -> return out.put("content",
+                    if (svc.confirmPayment("Sending ${a.optString("amount")} to ${a.optString("recipient")}"))
+                        "The user didn't cancel. Go ahead and finish the payment."
+                    else "The user CANCELLED. Do not send the money. Stop and say it was cancelled.")
                 "send_email" -> note = svc.sendEmail(a.getString("to"),
                     a.optString("subject"), a.optString("body"))
                 "add_event" -> return out.put("content", svc.addEvent(a.getString("title"),

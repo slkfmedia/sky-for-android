@@ -239,6 +239,8 @@ class SkyService : AccessibilityService() {
             intent.setPackage("com.google.android.gm")
         } catch (_: Exception) { }
         try { startActivity(intent) } catch (e: Exception) { return "No email app could open: ${e.message}" }
+        val pretty = if (subject.isNotBlank()) "Emailing $to\n\u201C$subject\u201D" else "Emailing $to"
+        if (bubble?.confirm(pretty, 4) == false) return "The user cancelled. The email was NOT sent; it's still open as a draft."
         repeat(6) {                       // give the email app a moment to open, then send
             Thread.sleep(700)
             tapSend()?.let { return "Email sent to $to." }
@@ -320,6 +322,39 @@ class SkyService : AccessibilityService() {
         }
         return if (sb.isEmpty()) "Nothing on the calendar." else sb.toString()
     }
+
+    /** Tap something by its visible label ("5", "Pay", "Send", a name). */
+    fun tapText(label: String): Boolean {
+        val want = label.trim().lowercase()
+        val roots = windows.mapNotNull { it.root }.ifEmpty { listOfNotNull(rootInActiveWindow) }
+        var best: AccessibilityNodeInfo? = null
+        var bestScore = 0
+        fun visit(n: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 60 || n.packageName?.toString() == packageName) return
+            if (n.isVisibleToUser) {
+                val t = n.text?.toString()?.trim()?.lowercase().orEmpty()
+                val d = n.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+                val score = when {
+                    t == want || d == want -> 3
+                    t.startsWith(want) || d.startsWith(want) -> 2
+                    want.length > 2 && (t.contains(want) || d.contains(want)) -> 1
+                    else -> 0
+                }
+                if (score > bestScore) { best = n; bestScore = score }
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { visit(it, depth + 1) }
+        }
+        roots.forEach { visit(it, 0) }
+        val found = best ?: return false
+        var target: AccessibilityNodeInfo? = found
+        while (target != null && !target.isClickable) target = target.parent
+        if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        val r = Rect()
+        found.getBoundsInScreen(r)
+        return tap(r.exactCenterX(), r.exactCenterY())
+    }
+
+    fun confirmPayment(text: String): Boolean = bubble?.confirm(text, 4) ?: true
 
     fun openApp(name: String): String {
         val q = name.trim()
