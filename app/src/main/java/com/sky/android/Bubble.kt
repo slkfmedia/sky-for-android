@@ -129,7 +129,9 @@ class Bubble(private val svc: SkyService) {
         root.addView(pill, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         mini.setOnTouchListener(DragListener())
 
-        tts = TextToSpeech(svc) { }.apply {
+        tts = TextToSpeech(svc) { status ->
+            if (status == TextToSpeech.SUCCESS) main.post { pickBestVoice() }
+        }.apply {
             setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) { speaking = true }
                 override fun onDone(utteranceId: String?) {
@@ -142,6 +144,27 @@ class Bubble(private val svc: SkyService) {
         miniY = screenH() / 3
         wm.addView(root, params)
         collapse()
+    }
+
+    /** Use the most natural-sounding English voice the phone has, not the robotic default. */
+    private fun pickBestVoice() {
+        val t = tts ?: return
+        try {
+            val best = t.voices
+                ?.filter {
+                    it.locale.language == "en" &&
+                        !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+                }
+                ?.maxByOrNull { v ->
+                    v.quality * 10 +
+                        (if (v.locale.country == "US") 20 else 0) +
+                        (if (v.isNetworkConnectionRequired) 15 else 0) -   // online voices sound best
+                        v.latency
+                }
+            if (best != null) t.voice = best
+            t.setSpeechRate(1.05f)
+            t.setPitch(1.0f)
+        } catch (_: Exception) { }
     }
 
     fun remove() {
