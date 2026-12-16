@@ -84,6 +84,7 @@ class Agent(
 
     fun run(request: String): Pair<String, Boolean> {
         var last = ""
+        Prefs.of(svc).edit().remove(Prefs.LAST_ERROR).apply()
         return try {
             val messages = JSONArray()
             val first = JSONArray()
@@ -133,7 +134,20 @@ class Agent(
             else if (!finished) Pair("I hit my step limit. Ask again to keep going.", false)
             else Pair(last.ifEmpty { "Done." }, true)
         } catch (e: Exception) {
-            Pair(e.message ?: "Something went wrong.", false)
+            val full = e.message ?: e.toString()
+            val prefs = Prefs.of(svc)
+            if (prefs.getString(Prefs.LAST_ERROR, "").orEmpty().isBlank()) {
+                prefs.edit().putString(Prefs.LAST_ERROR,
+                    "${java.util.Date()}\n${e.javaClass.simpleName}: ${full.take(3000)}").apply()
+            }
+            // Say something short out loud; the details are kept in the Sky app.
+            val short = when {
+                full.contains("API key", true) -> "Your API key didn't work. Open the Sky app and paste it again."
+                full.contains("out of credit", true) -> "Your Anthropic account is out of credit."
+                full.contains("internet", true) -> "I couldn't reach Claude. Check your internet."
+                else -> "Sorry, that didn't work. Open the Sky app to see why."
+            }
+            Pair(short, false)
         }
     }
 
@@ -190,6 +204,8 @@ class Agent(
                     reason.isNotBlank() -> "Claude couldn't answer: $reason"
                     else -> "Claude couldn't answer (error $code)."
                 }
+                Prefs.of(svc).edit().putString(Prefs.LAST_ERROR,
+                    "${java.util.Date()}\nHTTP $code ($model)\n${text.take(3000)}").apply()
                 throw ApiError(code, friendly)
             }
             return JSONObject(text)

@@ -26,6 +26,7 @@ class MainActivity : Activity() {
     private lateinit var a11yStatus: TextView
     private lateinit var micStatus: TextView
     private lateinit var linkStatus: TextView
+    private lateinit var errorText: TextView
 
     private fun px(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -135,6 +136,15 @@ class MainActivity : Activity() {
             isChecked = prefs.getBoolean(Prefs.SMART, false)
             setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(Prefs.SMART, on).apply() }
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = px(10) })
+        col.addView(heading("Last problem"))
+        errorText = label("", 12f, C.MUTED).apply { setTextIsSelectable(true) }
+        col.addView(errorText)
+        col.addView(button("Copy problem details") {
+            val err = Prefs.of(this).getString(Prefs.LAST_ERROR, "").orEmpty()
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("Sky problem", err))
+            Toast.makeText(this, "Copied. Paste it to Claude.", Toast.LENGTH_SHORT).show()
+        })
         col.addView(label("To stop Sky at any time, tap the red square in its bubble.",
             13f, C.MUTED).apply { setPadding(0, px(10), 0, 0) })
 
@@ -162,6 +172,8 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
+        val err = Prefs.of(this).getString(Prefs.LAST_ERROR, "").orEmpty()
+        errorText.text = err.ifBlank { "No problems so far." }
         val hasKey = !Prefs.of(this).getString(Prefs.KEY, "").isNullOrBlank()
         keyStatus.text = if (hasKey) "✓ Key saved" else "Get one at console.anthropic.com"
         keyStatus.setTextColor(if (hasKey) C.DONE else C.MUTED)
