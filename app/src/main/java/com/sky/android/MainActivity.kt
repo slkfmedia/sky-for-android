@@ -89,6 +89,9 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO,
                 Manifest.permission.POST_NOTIFICATIONS), 1)
         })
+        col.addView(button("Allow message watching") {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        })
         col.addView(button("Allow calendar") {
             requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR,
                 Manifest.permission.WRITE_CALENDAR), 3)

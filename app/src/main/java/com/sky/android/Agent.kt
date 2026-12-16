@@ -48,6 +48,11 @@ most recent screenshot you were shown.
   type /raid <streamer> in the stream chat, send it, then tap Raid Now. If they say "raid
   someone from <group>", use the saved facts to find who is in that group.
 - For calendars, use add_event / read_calendar.
+- Messages: "read me texts from Kai" -> watch_messages read; "reply to Kai for me" -> reply;
+  "tell me when Sam messages me on Linky" -> notify with app Linky; "watch my sister's and
+  nieces' texts for schedules" -> calendar (one rule per person; use saved facts for names).
+- Shortcuts: if the user says "when I say X, do Y", remember it as: Shortcut "X": Y. When a
+  request matches a saved shortcut, do every step of it.
 - Morning routine: when the user describes it or changes its time, steps or days, use
   set_routine. "Tomorrow morning remind me to ..." = add_to_routine for tomorrow's date.
 - Reminders: "remind me ...", "I'm streaming at 7", "don't let me forget ..." = set_reminder
@@ -113,6 +118,10 @@ private const val TOOLS_JSON = """[
  {"name":"list_reminders","description":"List the user's reminders.","input_schema":{"type":"object","properties":{}}},
  {"name":"cancel_reminder","description":"Cancel reminders whose text contains these words.",
   "input_schema":{"type":"object","properties":{"words":{"type":"string"}},"required":["words"]}},
+ {"name":"watch_messages","description":"Watch for messages (texts or any app's notifications) from someone and act on them. action: read = read them out loud; reply = reply for the user in his texting style; notify = alert him; calendar = put dates/schedules from their messages in the calendar with reminders. app is optional (e.g. 'Linky', 'Messages').",
+  "input_schema":{"type":"object","properties":{"who":{"type":"string"},"app":{"type":"string"},"action":{"type":"string","enum":["read","reply","notify","calendar"]},"style":{"type":"string"}},"required":["who","action"]}},
+ {"name":"stop_watching","description":"Stop watching messages from someone.",
+  "input_schema":{"type":"object","properties":{"who":{"type":"string"}},"required":["who"]}},
  {"name":"remember","description":"Save a fact the user wants you to remember for future requests (e.g. 'my brother-in-law is Mike, his email is ...').",
   "input_schema":{"type":"object","properties":{"fact":{"type":"string"}},"required":["fact"]}},
  {"name":"forget","description":"Delete saved facts that contain these words.",
@@ -386,6 +395,9 @@ class Agent(
                     return out.put("content", "Saved. Sky will read it every day at ${Routine.time(svc)}: " +
                         Routine.items(svc).joinToString(", "))
                 }
+                "watch_messages" -> return out.put("content", Watch.add(svc, Watch.Rule(
+                    a.getString("who"), a.optString("app"), a.optString("action", "read"), a.optString("style"))))
+                "stop_watching" -> return out.put("content", Watch.remove(svc, a.getString("who")))
                 "add_to_routine" -> {
                     val d = try { java.time.LocalDate.parse(a.getString("date")) }
                             catch (_: Exception) { java.time.LocalDate.now().plusDays(1) }
