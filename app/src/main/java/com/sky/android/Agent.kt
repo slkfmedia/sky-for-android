@@ -122,6 +122,8 @@ private const val TOOLS_JSON = """[
   "input_schema":{"type":"object","properties":{"who":{"type":"string"},"app":{"type":"string"},"action":{"type":"string","enum":["read","reply","notify","calendar"]},"style":{"type":"string"}},"required":["who","action"]}},
  {"name":"stop_watching","description":"Stop watching messages from someone.",
   "input_schema":{"type":"object","properties":{"who":{"type":"string"}},"required":["who"]}},
+ {"name":"set_voice","description":"Change Sky's voice. Choices: Sky (default), Smooth guy, Deep movie trailer, Fast rapper, Laid-back, British gent, Aussie mate, Sweet, Sultry, Fierce, Cheerful, British lady, Aussie lady.",
+  "input_schema":{"type":"object","properties":{"voice":{"type":"string"}},"required":["voice"]}},
  {"name":"remember","description":"Save a fact the user wants you to remember for future requests (e.g. 'my brother-in-law is Mike, his email is ...').",
   "input_schema":{"type":"object","properties":{"fact":{"type":"string"}},"required":["fact"]}},
  {"name":"forget","description":"Delete saved facts that contain these words.",
@@ -394,6 +396,13 @@ class Agent(
                     Routine.save(svc, a.optString("time").ifBlank { null }, items, a.optString("days").ifBlank { null })
                     return out.put("content", "Saved. Sky will read it every day at ${Routine.time(svc)}: " +
                         Routine.items(svc).joinToString(", "))
+                }
+                "set_voice" -> {
+                    val p = Voices.find(a.getString("voice"))
+                        ?: return out.put("content", "No voice called that. Choices: " + Voices.ALL.joinToString { it.name })
+                    Voices.choose(svc, p)
+                    SkyService.instance?.bubbleView?.useVoice()
+                    return out.put("content", "Switched to ${p.name}. (She already said hello; just say Done.)")
                 }
                 "watch_messages" -> return out.put("content", Watch.add(svc, Watch.Rule(
                     a.getString("who"), a.optString("app"), a.optString("action", "read"), a.optString("style"))))

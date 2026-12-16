@@ -153,23 +153,15 @@ class Bubble(private val svc: SkyService) {
 
     /** Use the most natural-sounding English voice the phone has, not the robotic default. */
     private fun pickBestVoice() {
-        val t = tts ?: return
-        try {
-            val best = t.voices
-                ?.filter {
-                    it.locale.language == "en" &&
-                        !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
-                }
-                ?.maxByOrNull { v ->
-                    v.quality * 10 +
-                        (if (v.locale.country == "US") 20 else 0) +
-                        (if (v.isNetworkConnectionRequired) 15 else 0) -   // online voices sound best
-                        v.latency
-                }
-            if (best != null) t.voice = best
-            t.setSpeechRate(1.05f)
-            t.setPitch(1.0f)
-        } catch (_: Exception) { }
+        tts?.let { Voices.apply(it, svc) }
+    }
+
+    /** Switch to a new voice and say hello in it. */
+    fun useVoice() {
+        main.post {
+            pickBestVoice()
+            say("Hey, this is my new voice. How do I sound?")
+        }
     }
 
     fun remove() {

@@ -34,6 +34,7 @@ object Prefs {
     const val ROUTINE_EXTRA = "routine_extra"
     const val REMINDERS = "reminders"
     const val WATCH = "watch"
+    const val VOICE = "voice"
     /** Anthropic keys only use letters, numbers, - and _. Strip anything else a paste added. */
     fun cleanKey(raw: String) = raw.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
 

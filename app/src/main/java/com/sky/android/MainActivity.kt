@@ -145,6 +145,25 @@ class MainActivity : Activity() {
         linkStatus = label("", 13f, C.MUTED)
         col.addView(linkStatus)
 
+        // Voice
+        col.addView(heading("Sky's voice"))
+        col.addView(label("Pick one, or just say \u201CSky, change your voice to Deep movie trailer.\u201D", 14f, C.MUTED))
+        val group = android.widget.RadioGroup(this)
+        Voices.ALL.forEachIndexed { i, p ->
+            group.addView(android.widget.RadioButton(this).apply {
+                id = 5000 + i
+                text = p.name + if (p.female) "  (woman)" else "  (man)"
+                setTextColor(C.TEXT)
+                textSize = 15f
+                isChecked = Voices.current(this@MainActivity).name == p.name
+            })
+        }
+        group.setOnCheckedChangeListener { _, id ->
+            Voices.choose(this, Voices.ALL[id - 5000])
+            SkyService.instance?.bubbleView?.useVoice()
+        }
+        col.addView(group)
+
         // Morning routine
         col.addView(heading("Morning routine"))
         col.addView(label("Sky reads this out loud every morning and shows it as a checklist. " +
