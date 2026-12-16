@@ -301,6 +301,65 @@ class Bubble(private val svc: SkyService) {
 
     fun submitVoice(text: String) = submit(text, true)
 
+    /**
+     * After "Sky": beep, then listen with Google's speech recognition, which is much
+     * better at picking your voice out of background noise. Capped at 12 seconds.
+     */
+    fun listenWithGoogle(): Boolean {
+        if (!SpeechRecognizer.isRecognitionAvailable(svc)) return false
+        try {
+            android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 60)
+                .startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 120)
+        } catch (_: Exception) { }
+        if (pill.visibility == View.VISIBLE) collapse()
+        mini.busy = true
+        recognizer?.destroy()
+        val safety = Runnable { recognizer?.stopListening() }
+        main.postDelayed(safety, 12_000)
+        recognizer = SpeechRecognizer.createSpeechRecognizer(svc).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onResults(results: Bundle?) {
+                    main.removeCallbacks(safety)
+                    VoiceService.instance?.handoffDone()
+                    mini.busy = false
+                    handleHeard(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull().orEmpty())
+                }
+
+                override fun onError(error: Int) {
+                    main.removeCallbacks(safety)
+                    VoiceService.instance?.handoffDone()
+                    mini.busy = false
+                    if (error != SpeechRecognizer.ERROR_CLIENT) mini.flash(C.ERR)
+                }
+
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L))
+        }
+        return true
+    }
+
+    private fun handleHeard(text: String) {
+        val s = text.lowercase().trim().trimEnd('.', '!', '?')
+        when {
+            s.isBlank() -> mini.flash(C.ERR)
+            listOf("turn off", "go to sleep", "shut off", "stop listening").any { s.startsWith(it) } ->
+                setAsleep(true)
+            s in setOf("stop", "cancel", "never mind", "nevermind", "nothing") -> mini.flash(C.DONE)
+            else -> submit(text, true)
+        }
+    }
+
     /** "Sky, turn off" / "Sky, turn on". While off, it ignores everything else. */
     fun setAsleep(off: Boolean, quiet: Boolean = false) {
         mini.asleep = off
@@ -327,7 +386,7 @@ class Bubble(private val svc: SkyService) {
         main.removeCallbacks(autoCollapse)
         VoiceService.instance?.let {
             tts?.stop()
-            it.listenNow()          // the always-on listener takes it from here
+            it.handoff()            // beep, then Google hears the request
             return
         }
         val allowed = svc.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==

@@ -15,6 +15,8 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.NoiseSuppressor
+import android.speech.SpeechRecognizer
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -114,6 +116,27 @@ class VoiceService : Service() {
         listening = false
     }
 
+    private val useGoogle by lazy { SpeechRecognizer.isRecognitionAvailable(this) }
+    @Volatile private var handingOff = false
+
+    /** Free the mic and let Google's more accurate recognizer hear the request. */
+    fun handoff() {
+        if (handingOff) return
+        handingOff = true
+        listening = false
+        main.postDelayed({
+            val ok = bubble()?.listenWithGoogle() ?: false
+            if (!ok) {
+                handingOff = false
+                listenNow()
+            }
+        }, 250)
+    }
+
+    fun handoffDone() {
+        handingOff = false
+    }
+
     /** Decide whether you've finished talking (runs on every bit of audio). */
     private fun checkDone(b: Bubble) {
         if (!listening) return
@@ -208,6 +231,9 @@ class VoiceService : Service() {
             AudioFormat.ENCODING_PCM_16BIT), 8192)
         val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate,
             AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
+        try {
+            if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(mic.audioSessionId)?.enabled = true
+        } catch (_: Exception) { }
         val rec = Recognizer(model, rate.toFloat())
         val buf = ShortArray(2048)
         state = "Listening for “Sky”"
@@ -229,6 +255,15 @@ class VoiceService : Service() {
                         main.post { bubble()?.setPaused(true) }
                     }
                     Thread.sleep(1000)
+                    continue
+                }
+                if (handingOff) {                     // Google is listening to the request
+                    if (micOpen) {
+                        try { mic.stop() } catch (_: Exception) { }
+                        micOpen = false
+                        rec.reset()
+                    }
+                    Thread.sleep(100)
                     continue
                 }
                 if (!micOpen) {
@@ -253,13 +288,19 @@ class VoiceService : Service() {
                     talkingNow = false
                     val text = JSONObject(rec.result).optString("text")
                     if (text.isNotBlank()) handle(text, b)
-                } else if (listening) {
+                } else {
                     val partial = JSONObject(rec.partialResult).optString("partial")
-                    talkingNow = partial.isNotBlank()
-                    if (talkingNow) {
-                        lastSpeech = System.currentTimeMillis()
-                        val sofar = synchronized(heard) { heard.toString() }
-                        main.post { b.voiceStatus("$sofar $partial".trim()) }
+                    if (listening) {
+                        talkingNow = partial.isNotBlank()
+                        if (talkingNow) {
+                            lastSpeech = System.currentTimeMillis()
+                            val sofar = synchronized(heard) { heard.toString() }
+                            main.post { b.voiceStatus("$sofar $partial".trim()) }
+                        }
+                    } else if (useGoogle && !b.busy && !b.asleep &&
+                        partial.split(" ").any { it in WAKE }) {
+                        rec.reset()
+                        handoff()                     // "Sky" heard: hand the request to Google
                     }
                 }
                 checkDone(b)
@@ -307,7 +348,7 @@ class VoiceService : Service() {
             }
         } else if (at >= 0) {
             // "Sky" heard: start listening, keeping anything said right after it.
-            listenNow(words.drop(at + 1).joinToString(" "))
+            if (useGoogle) handoff() else listenNow(words.drop(at + 1).joinToString(" "))
         }
     }
 }
