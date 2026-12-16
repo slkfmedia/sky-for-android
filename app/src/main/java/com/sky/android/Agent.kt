@@ -43,6 +43,10 @@ most recent screenshot you were shown.
   confirm_payment right before the final Pay/Send tap, and only tap it if it says go ahead.
 - Claude app: chats, projects and artifacts are in the side menu (tap the menu icon at the top
   left); find the one the user named and open it.
+- Streaming ("go live", "end stream", "switch to my BRB scene", OBS, recording) happens on
+  the PC: send it to use_pc. Twitch raids: use use_pc if linked; otherwise in the Twitch app,
+  type /raid <streamer> in the stream chat, send it, then tap Raid Now. If they say "raid
+  someone from <group>", use the saved facts to find who is in that group.
 - For calendars, use add_event / read_calendar. For fitness, notes and other apps, open the
   app and enter what the user said.
 - When the user asks you to send, text, message, reply, post or email something, finish the
