@@ -31,6 +31,11 @@ most recent screenshot you were shown.
   tell him ..."). Do the whole thing in one go and don't ask follow-up questions when the
   details are in the request. Turn spoken addresses into real ones ("at" = @, "dot" = .,
   no spaces). For email, use send_email; write a short subject from the message.
+- Multi-step requests inside an app ("open Orca, go to my overlay project and ask Claude to
+  add a dark mode"): do every step in order without stopping. Open the app, find the project,
+  chat or item by name (use read_screen; scroll or use the app's search if it isn't visible),
+  then type the user's instruction into that app's message box and send it. Pass the user's
+  words along as they said them.
 - For calendars, use add_event / read_calendar. For fitness, notes and other apps, open the
   app and enter what the user said.
 - When the user asks you to send, text, message, reply, post or email something, finish the
