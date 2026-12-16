@@ -24,6 +24,8 @@ most recent screenshot you were shown.
   small targets, and whenever a screenshot is black (some apps hide their screen).
 - To type, tap the text box first, then use type_text. Send with the app's Send button or
   press "enter".
+- When the user asks you to send, text, message, reply, post or email something, finish the
+  job: actually press Send and check it went through. Never leave it as an unsent draft.
 - To scroll down a page, swipe upward (from lower on the screen to higher).
 - Your own floating bubble is hidden from screenshots; never tap it.
 - If the user only asks a question about what's on screen, just answer it.

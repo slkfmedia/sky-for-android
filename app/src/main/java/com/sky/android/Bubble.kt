@@ -472,7 +472,7 @@ class Bubble(private val svc: SkyService) {
             if (pill.visibility == View.VISIBLE) collapse()
             mini.busy = false
             mini.flash(C.DONE)
-            if (byVoice && done.startsWith("Texted")) say(done)   // read back what was sent
+            if (byVoice && (done.startsWith("Texted") || done == "Sent.")) say(done)   // read back what was sent
             return
         }
         busy = true
@@ -559,6 +559,9 @@ class Bubble(private val svc: SkyService) {
             "show notifications", "open notifications", "notifications" ->
                 return svc.press("notifications")
             "recent apps", "show recent apps", "recents" -> return svc.press("recents")
+            "send", "send it", "send that", "hit send", "press send", "send the message",
+            "send message", "send the text", "send this", "go ahead and send it", "go ahead and send" ->
+                return svc.tapSend()
         }
         quickText(text)?.let { return it }
         if (" and " in t || " then " in t || " to " in t.removePrefix("go to ")) return null

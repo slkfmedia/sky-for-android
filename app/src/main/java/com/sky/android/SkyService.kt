@@ -197,6 +197,35 @@ class SkyService : AccessibilityService() {
         return if (performGlobalAction(action)) "Pressed $key." else "Couldn't press $key."
     }
 
+    /** Tap the Send button on screen (or press Enter in the text box). Returns null if none. */
+    fun tapSend(): String? {
+        val roots = windows.mapNotNull { it.root }.ifEmpty { listOfNotNull(rootInActiveWindow) }
+        var best: AccessibilityNodeInfo? = null
+        var bestScore = 0
+        fun visit(n: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 60 || n.packageName?.toString() == packageName) return
+            if (n.isVisibleToUser) {
+                val label = ((n.contentDescription ?: "").toString() + " " + (n.text ?: "").toString())
+                    .trim().lowercase()
+                val score = when {
+                    label == "send" || label == "send message" || label == "send sms" -> 3
+                    label.startsWith("send") && label.length < 30 -> 2
+                    n.viewIdResourceName?.lowercase()?.contains("send") == true -> 1
+                    else -> 0
+                }
+                if (score > bestScore) { best = n; bestScore = score }
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { visit(it, depth + 1) }
+        }
+        roots.forEach { visit(it, 0) }
+        var target = best
+        while (target != null && !target.isClickable) target = target.parent
+        if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "Sent."
+        val input = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return null
+        return if (input.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id))
+            "Sent." else null
+    }
+
     fun openApp(name: String): String {
         val q = name.trim()
         if (q.startsWith("http://") || q.startsWith("https://")) {
