@@ -29,6 +29,8 @@ import kotlin.math.max
 private const val MODEL_NAME = "vosk-model-small-en-us-0.15"
 private const val MODEL_URL = "https://alphacephei.com/vosk/models/$MODEL_NAME.zip"
 private val WAKE = setOf("sky", "skye", "skies", "ski", "sky's", "skype")
+private val OFF = listOf("turn off", "go to sleep", "shut off", "stop listening")
+private val ON = listOf("turn on", "wake up", "start listening")
 
 /**
  * Listens for "Sky" all the time, right on the phone (nothing leaves the phone until
@@ -129,6 +131,10 @@ class VoiceService : Service() {
     private fun finish(b: Bubble) {
         listening = false
         val command = synchronized(heard) { heard.toString().trim() }
+        if (OFF.any { command.lowercase() == it }) {   // "Sky ... turn off"
+            main.post { b.setAsleep(true) }
+            return
+        }
         if (command.isBlank()) main.post { b.voiceIdle() }
         else main.post { b.submitVoice(command) }
     }
@@ -235,6 +241,21 @@ class VoiceService : Service() {
     private fun handle(text: String, b: Bubble) {
         val words = text.lowercase().split(" ").filter { it.isNotBlank() }
         val at = words.indexOfFirst { it in WAKE }
+        val said = words.joinToString(" ")
+        val wantsOff = at >= 0 && OFF.any { said.contains(it) }
+        val wantsOn = at >= 0 && ON.any { said.contains(it) }
+        if (b.asleep) {                            // while off, only "Sky, turn on"
+            if (wantsOn) {
+                listening = false
+                main.post { b.setAsleep(false) }
+            }
+            return
+        }
+        if (wantsOff && !b.busy) {
+            listening = false
+            main.post { b.setAsleep(true) }
+            return
+        }
         if (b.busy) {                              // while working, only "Sky stop"
             if (at >= 0 && words.any { it == "stop" || it == "cancel" }) main.post { b.stopTask() }
             return

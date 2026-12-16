@@ -44,7 +44,7 @@ class Bubble(private val svc: SkyService) {
     private fun px(v: Int) = (v * svc.resources.displayMetrics.density).toInt()
 
     private val root = FrameLayout(svc)
-    private val mini = OrbView(svc, 56, withBackground = true)
+    private val mini = WaveView(svc)
     private val pill = LinearLayout(svc)
     private val orb = OrbView(svc, 40, withBackground = false)
     private val status = TextView(svc)
@@ -72,7 +72,8 @@ class Bubble(private val svc: SkyService) {
     private var agent: Agent? = null
     private var tts: TextToSpeech? = null
     private var recognizer: SpeechRecognizer? = null
-    private var miniY = 0
+    private var miniX = -1
+    private var miniY = -1
     private val autoCollapse = Runnable { if (!busy) collapse() }
 
     fun show() {
@@ -141,7 +142,10 @@ class Bubble(private val svc: SkyService) {
                 override fun onError(utteranceId: String?) { speaking = false }
             })
         }
-        miniY = screenH() / 3
+        val prefs = Prefs.of(svc)
+        miniX = prefs.getInt("wave_x", -1)
+        miniY = prefs.getInt("wave_y", -1)
+        mini.asleep = prefs.getBoolean(Prefs.ASLEEP, false)
         wm.addView(root, params)
         collapse()
     }
@@ -184,7 +188,10 @@ class Bubble(private val svc: SkyService) {
         pill.visibility = View.GONE
         mini.visibility = View.VISIBLE
         params.width = WLP.WRAP_CONTENT
-        params.x = screenW() - px(64)
+        // default spot: bottom middle, just above the navigation bar
+        if (miniX < 0) miniX = (screenW() - px(52)) / 2
+        if (miniY < 0) miniY = screenH() - px(24) - px(96)
+        params.x = miniX
         params.y = miniY
         params.flags = WLP.FLAG_NOT_FOCUSABLE or WLP.FLAG_NOT_TOUCH_MODAL
         wm.updateViewLayout(root, params)
@@ -294,6 +301,17 @@ class Bubble(private val svc: SkyService) {
 
     fun submitVoice(text: String) = submit(text, true)
 
+    /** "Sky, turn off" / "Sky, turn on". While off, it ignores everything else. */
+    fun setAsleep(off: Boolean) {
+        mini.asleep = off
+        Prefs.of(svc).edit().putBoolean(Prefs.ASLEEP, off).apply()
+        if (off) collapse()
+        tts?.speak(if (off) "Okay, I'm off. Say Sky, turn on when you need me."
+                   else "I'm back on.", TextToSpeech.QUEUE_FLUSH, null, "sky")
+    }
+
+    val asleep: Boolean get() = mini.asleep
+
     fun stopTask() {
         agent?.stop = true
         setStatus("Stopping")
@@ -387,7 +405,7 @@ class Bubble(private val svc: SkyService) {
         busy = true
         val compact = byVoice || remoteId != null   // spoken requests stay a small glowing bubble
         if (compact) showCompactBusy() else showBusy("Looking at your screen…")
-        val a = Agent(svc, this, key, Prefs.of(svc).getBoolean(Prefs.AUTOPILOT, false),
+        val a = Agent(svc, this, key, Prefs.of(svc).getBoolean(Prefs.AUTOPILOT, true),
                       remote = remoteId != null)
         agent = a
         Thread {
@@ -452,6 +470,7 @@ class Bubble(private val svc: SkyService) {
         private var startX = 0f
         private var startY = 0f
         private var startTop = 0
+        private var startLeft = 0
         private var moved = false
 
         @SuppressLint("ClickableViewAccessibility")
@@ -461,19 +480,27 @@ class Bubble(private val svc: SkyService) {
                     startX = e.rawX
                     startY = e.rawY
                     startTop = params.y
+                    startLeft = params.x
                     moved = false
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - startX
                     val dy = e.rawY - startY
-                    if (abs(dy) > px(8) || abs(e.rawX - startX) > px(8)) moved = true
+                    if (abs(dy) > px(8) || abs(dx) > px(8)) moved = true
                     if (moved) {
-                        params.y = (startTop + dy).toInt().coerceIn(0, screenH() - px(64))
+                        params.x = (startLeft + dx).toInt().coerceIn(0, screenW() - px(52))
+                        params.y = (startTop + dy).toInt().coerceIn(0, screenH() - px(24))
+                        miniX = params.x
                         miniY = params.y
                         wm.updateViewLayout(root, params)
                     }
                 }
-                MotionEvent.ACTION_UP -> if (!moved) {
-                    if (busy) stopTask() else listen()   // tap while working = stop
+                MotionEvent.ACTION_UP -> if (moved) {
+                    Prefs.of(svc).edit().putInt("wave_x", miniX).putInt("wave_y", miniY).apply()
+                } else when {
+                    busy -> stopTask()                   // tap while working = stop
+                    mini.asleep -> setAsleep(false)      // tap while off = turn back on
+                    else -> listen()
                 }
             }
             return true

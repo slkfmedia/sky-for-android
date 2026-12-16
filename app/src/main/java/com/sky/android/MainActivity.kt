@@ -125,7 +125,7 @@ class MainActivity : Activity() {
             text = "Do everything I ask without checking with me (sending, buying, deleting, signing in)"
             setTextColor(C.TEXT)
             textSize = 15f
-            isChecked = prefs.getBoolean(Prefs.AUTOPILOT, false)
+            isChecked = prefs.getBoolean(Prefs.AUTOPILOT, true)
             setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(Prefs.AUTOPILOT, on).apply() }
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         col.addView(label("To stop Sky at any time, tap the red square in its bubble.",

@@ -22,5 +22,6 @@ object Prefs {
     const val AUTOPILOT = "autopilot"
     const val LINK = "link_code"
     const val WAKE = "wake"
+    const val ASLEEP = "asleep"
     fun of(c: Context): SharedPreferences = c.getSharedPreferences("sky", Context.MODE_PRIVATE)
 }
