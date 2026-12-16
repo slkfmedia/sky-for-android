@@ -274,20 +274,22 @@ class Bubble(private val svc: SkyService) {
     }
 
     // ----- called by the always-on "Sky" listener -----
+    /** Listening: just make the small bubble glow. No bar, no words on screen. */
+    @Suppress("UNUSED_PARAMETER")
     fun voiceStatus(text: String) {
         if (busy) return
-        main.removeCallbacks(autoCollapse)
-        hideKeyboard()
-        expand(false)
-        orb.busy = true
-        showText(text)
-        buttons(keyboard, close)
+        if (pill.visibility == View.VISIBLE) collapse()
+        mini.busy = true
     }
 
     fun voiceIdle() {
         if (busy) return
-        orb.busy = false
-        collapse()
+        mini.busy = false
+    }
+
+    private fun showCompactBusy() {
+        if (pill.visibility == View.VISIBLE) collapse()
+        mini.busy = true
     }
 
     fun submitVoice(text: String) = submit(text, true)
@@ -383,11 +385,8 @@ class Bubble(private val svc: SkyService) {
         }
         input.setText("")
         busy = true
-        showBusy(when {
-            remoteId != null -> "From your PC: $text"
-            byVoice -> "“$text”"
-            else -> "Looking at your screen…"
-        })
+        val compact = byVoice || remoteId != null   // spoken requests stay a small glowing bubble
+        if (compact) showCompactBusy() else showBusy("Looking at your screen…")
         val a = Agent(svc, this, key, Prefs.of(svc).getBoolean(Prefs.AUTOPILOT, false),
                       remote = remoteId != null)
         agent = a
@@ -397,7 +396,12 @@ class Bubble(private val svc: SkyService) {
             main.post {
                 busy = false
                 agent = null
-                showReply(reply, ok)
+                if (compact) {
+                    mini.busy = false
+                    mini.flash(if (ok) C.DONE else C.ERR)
+                } else {
+                    showReply(reply, ok)
+                }
                 if (byVoice) tts?.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "sky")
             }
         }.start()
@@ -468,7 +472,9 @@ class Bubble(private val svc: SkyService) {
                         wm.updateViewLayout(root, params)
                     }
                 }
-                MotionEvent.ACTION_UP -> if (!moved) listen()
+                MotionEvent.ACTION_UP -> if (!moved) {
+                    if (busy) stopTask() else listen()   // tap while working = stop
+                }
             }
             return true
         }
