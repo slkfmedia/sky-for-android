@@ -313,28 +313,61 @@ class Bubble(private val svc: SkyService) {
         } catch (_: Exception) { }
         if (pill.visibility == View.VISIBLE) collapse()
         mini.busy = true
+        spoken.setLength(0)
+        listenStarted = System.currentTimeMillis()
+        startSession(first = true)
+        return true
+    }
+
+    // ----- keeps listening across pauses until you've really finished -----
+    private val spoken = StringBuilder()
+    private var listenStarted = 0L
+    private var session = 0
+
+    private fun startSession(first: Boolean) {
+        val id = ++session
         recognizer?.destroy()
-        val safety = Runnable { recognizer?.stopListening() }
-        main.postDelayed(safety, 12_000)
+        var heardSpeech = false
+        // After a pause: if you don't start talking again within ~3 seconds, you're done.
+        val waitForMore = Runnable { if (id == session && !heardSpeech) finishListening() }
+        val hardCap = Runnable { if (id == session) recognizer?.stopListening() }
+        if (!first) main.postDelayed(waitForMore, 3000)
+        main.postDelayed(hardCap, 25_000)
+        fun cleanup() {
+            main.removeCallbacks(waitForMore)
+            main.removeCallbacks(hardCap)
+        }
         recognizer = SpeechRecognizer.createSpeechRecognizer(svc).apply {
             setRecognitionListener(object : RecognitionListener {
+                override fun onBeginningOfSpeech() {
+                    if (id != session) return
+                    heardSpeech = true
+                    main.removeCallbacks(waitForMore)
+                }
+
                 override fun onResults(results: Bundle?) {
-                    main.removeCallbacks(safety)
-                    VoiceService.instance?.handoffDone()
-                    mini.busy = false
-                    handleHeard(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull().orEmpty())
+                    if (id != session) return
+                    cleanup()
+                    val part = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull().orEmpty().trim()
+                    if (part.isNotEmpty()) spoken.append(' ').append(part)
+                    val all = spoken.toString().trim()
+                    when {
+                        all.isEmpty() -> giveUp(true)
+                        saidDone(all) -> finishListening()
+                        System.currentTimeMillis() - listenStarted > 90_000 -> finishListening()
+                        else -> startSession(first = false)      // keep listening for more
+                    }
                 }
 
                 override fun onError(error: Int) {
-                    main.removeCallbacks(safety)
-                    VoiceService.instance?.handoffDone()
-                    mini.busy = false
-                    if (error != SpeechRecognizer.ERROR_CLIENT) mini.flash(C.ERR)
+                    if (id != session) return
+                    cleanup()
+                    if (spoken.isNotBlank()) finishListening()   // quiet after talking = done
+                    else giveUp(error != SpeechRecognizer.ERROR_CLIENT)
                 }
 
                 override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
@@ -343,10 +376,39 @@ class Bubble(private val svc: SkyService) {
             })
             startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L))
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 4000L))
         }
-        return true
+    }
+
+    private val doneWords = listOf("that's it", "thats it", "that's all", "that is all", "i'm done",
+        "done", "over", "go ahead", "go")
+
+    private fun saidDone(all: String): Boolean {
+        val t = all.lowercase().trimEnd('.', '!', '?', ' ')
+        return doneWords.any { t.endsWith(" $it") || t == it } || t.endsWith(" send it") ||
+            t.endsWith(" send") || t == "send it" || t == "send"
+    }
+
+    private fun finishListening() {
+        session++                                  // ignore anything still in flight
+        recognizer?.cancel()
+        VoiceService.instance?.handoffDone()
+        mini.busy = false
+        var text = spoken.toString().trim().trimEnd('.', '!', '?', ' ')
+        for (w in doneWords) {
+            if (text.lowercase().endsWith(" $w")) { text = text.dropLast(w.length).trimEnd(' ', ',', '.'); break }
+        }
+        spoken.setLength(0)
+        handleHeard(text)
+    }
+
+    private fun giveUp(showError: Boolean) {
+        session++
+        VoiceService.instance?.handoffDone()
+        mini.busy = false
+        if (showError) mini.flash(C.ERR)
     }
 
     private fun handleHeard(text: String) {
