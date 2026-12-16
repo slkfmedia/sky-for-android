@@ -22,6 +22,9 @@ class WaveView(ctx: Context) : View(ctx) {
         set(v) { field = v; invalidate() }
     var asleep = false
         set(v) { field = v; invalidate() }
+    /** Paused during a phone or voice call. */
+    var paused = false
+        set(v) { field = v; invalidate() }
 
     private var flashColor = 0
     private var flashUntil = 0L
@@ -60,14 +63,14 @@ class WaveView(ctx: Context) : View(ctx) {
         val t = now / 1000.0
         for (i in 0 until bars) {
             val level = when {
-                asleep -> 0.08f
+                asleep || paused -> 0.08f
                 busy -> (0.35 + 0.65 * abs(sin(t * 5.0 + i * 0.9))).toFloat()
                 flashing -> (0.45 + 0.4 * abs(sin(t * 6.0 + i))).toFloat()
                 else -> floatArrayOf(0.25f, 0.45f, 0.6f, 0.45f, 0.25f)[i]
             }
             val half = (h * 0.38f * level).coerceAtLeast(barW / 2)
             paint.color = when {
-                asleep -> Color.argb(60, 255, 255, 255)
+                asleep || paused -> Color.argb(60, 255, 255, 255)
                 busy -> eval.evaluate(i / (bars - 1f), C.A, C.B) as Int
                 flashing -> flashColor
                 else -> Color.argb(120, 255, 255, 255)

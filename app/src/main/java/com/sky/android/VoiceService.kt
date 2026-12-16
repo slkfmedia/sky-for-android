@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Handler
@@ -204,11 +205,37 @@ class VoiceService : Service() {
             AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
         val rec = Recognizer(model, rate.toFloat())
         val buf = ShortArray(2048)
+        val audio = getSystemService(AudioManager::class.java)
+        var micOpen = false
         try {
-            mic.startRecording()
             while (running) {
+                // During any phone or voice call, step aside: free the mic and wait.
+                val inCall = audio.mode == AudioManager.MODE_IN_CALL ||
+                    audio.mode == AudioManager.MODE_IN_COMMUNICATION ||
+                    audio.mode == AudioManager.MODE_RINGTONE
+                if (inCall) {
+                    if (micOpen) {
+                        try { mic.stop() } catch (_: Exception) { }
+                        micOpen = false
+                        listening = false
+                        rec.reset()
+                        main.post { bubble()?.setPaused(true) }
+                    }
+                    Thread.sleep(1000)
+                    continue
+                }
+                if (!micOpen) {
+                    mic.startRecording()
+                    micOpen = true
+                    rec.reset()
+                    main.post { bubble()?.setPaused(false) }
+                }
                 val n = mic.read(buf, 0, buf.size)
-                if (n <= 0) continue
+                if (n <= 0) {                        // mic busy elsewhere: never get stuck
+                    bubble()?.let { checkDone(it) }
+                    Thread.sleep(100)
+                    continue
+                }
                 val b = bubble()
                 if (b == null || b.speaking) {       // don't hear Sky's own voice
                     rec.reset()

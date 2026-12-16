@@ -312,6 +312,11 @@ class Bubble(private val svc: SkyService) {
 
     val asleep: Boolean get() = mini.asleep
 
+    fun setPaused(on: Boolean) {
+        mini.paused = on
+        if (on && !busy) mini.busy = false
+    }
+
     fun stopTask() {
         agent?.stop = true
         setStatus("Stopping")
@@ -499,6 +504,10 @@ class Bubble(private val svc: SkyService) {
                     Prefs.of(svc).edit().putInt("wave_x", miniX).putInt("wave_y", miniY).apply()
                 } else when {
                     busy -> stopTask()                   // tap while working = stop
+                    VoiceService.instance?.listening == true -> {   // tap while listening = cancel
+                        VoiceService.instance?.cancelListening()
+                        voiceIdle()
+                    }
                     mini.asleep -> setAsleep(false)      // tap while off = turn back on
                     else -> listen()
                 }
