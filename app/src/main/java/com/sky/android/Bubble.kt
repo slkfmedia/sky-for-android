@@ -625,9 +625,6 @@ class Bubble(private val svc: SkyService) {
         }.start()
     }
 
-    /** Speak from any thread. */
-    fun announce(text: String) = main.post { say(text) }
-
     /** Instant commands that need the screen (open an app, go home, send). */
     private fun needsScreen(text: String): Boolean {
         var t = text.lowercase().trim().trimEnd('.', '!', '?')
