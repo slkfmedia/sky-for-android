@@ -44,7 +44,7 @@ object Translator {
         if (Regex("\\b(in ?to|to) (english|spanish|french|\\w+ish)\\b").containsMatchIn(t) &&
             !t.contains("listen") && !t.contains("saying") && !t.contains("conversation")) return null
         val lang = LANGS.entries.firstOrNull { Regex("\\b${it.key}\\b").containsMatchIn(t) }?.value
-        return lang ?: ("es-MX" to "Spanish")      // no language named: Spanish is the most common
+        return lang ?: ("auto" to "any language")  // no language named: work it out
     }
 
     /** Turn what was overheard into natural English. Empty string = nothing worth saying. */
@@ -71,5 +71,132 @@ object Translator {
             (0 until r.length()).map { r.getJSONObject(it) }.filter { it.optString("type") == "text" }
                 .joinToString("") { it.optString("text") }.trim()
         } catch (_: Exception) { "" } finally { conn.disconnect() }
+    }
+}
+
+/**
+ * Auto-detect mode: Sky records what's said nearby herself, OpenAI's Whisper works out the
+ * language and writes it down, then it's turned into English. Needs an OpenAI key.
+ */
+object AutoTranslator {
+    private const val RATE = 16000
+
+    fun hasKey(c: Context) = Prefs.cleanKey(Prefs.of(c).getString(Prefs.OPENAI, "").orEmpty()).isNotBlank()
+
+    /**
+     * Runs until isOn() is false. Calls heard(english, languageName) for each thing someone
+     * says, and quiet() if nobody has spoken for 2 minutes.
+     */
+    @android.annotation.SuppressLint("MissingPermission")
+    fun run(c: Context, isOn: () -> Boolean, isSpeaking: () -> Boolean,
+            heard: (String, String) -> Unit, quiet: () -> Unit, failed: (String) -> Unit) {
+        Thread.sleep(350)                                   // let the wake-word listener let go
+        val size = maxOf(android.media.AudioRecord.getMinBufferSize(RATE,
+            android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT), 8192)
+        val mic = try {
+            android.media.AudioRecord(android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE,
+                android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT, size)
+        } catch (e: Exception) { failed("I couldn't use the microphone."); return }
+        val frame = ShortArray(320)                         // 20 ms
+        val pre = ArrayDeque<ShortArray>()                  // a little audio from just before speech
+        val speech = java.io.ByteArrayOutputStream()
+        var floor = 300.0
+        var inSpeech = false
+        var loudFrames = 0
+        var silentFrames = 0
+        var lastSpeech = System.currentTimeMillis()
+        try {
+            mic.startRecording()
+            while (isOn()) {
+                val n = mic.read(frame, 0, frame.size)
+                if (n <= 0) { Thread.sleep(20); continue }
+                if (isSpeaking()) {                         // never translate Sky's own voice
+                    inSpeech = false; speech.reset(); pre.clear(); continue
+                }
+                var sum = 0.0
+                for (i in 0 until n) sum += frame[i].toDouble() * frame[i]
+                val rms = Math.sqrt(sum / n)
+                val loud = rms > maxOf(floor * 2.8, 450.0)
+                if (!loud) floor = floor * 0.98 + rms * 0.02 // learn the room's background level
+                if (!inSpeech) {
+                    pre.addLast(frame.copyOf(n)); if (pre.size > 15) pre.removeFirst()
+                    loudFrames = if (loud) loudFrames + 1 else 0
+                    if (loudFrames >= 4) {                  // ~80 ms of voice: someone's talking
+                        inSpeech = true; silentFrames = 0; speech.reset()
+                        pre.forEach { write(speech, it) }; pre.clear()
+                    }
+                    if (System.currentTimeMillis() - lastSpeech > 120_000) { quiet(); break }
+                    continue
+                }
+                write(speech, frame.copyOf(n))
+                silentFrames = if (loud) 0 else silentFrames + 1
+                val secs = speech.size() / (RATE * 2.0)
+                if (silentFrames >= 40 || secs >= 12) {     // 0.8 s pause, or a long stretch
+                    inSpeech = false
+                    lastSpeech = System.currentTimeMillis()
+                    if (secs >= 0.7) {
+                        val pcm = speech.toByteArray()
+                        Thread {
+                            val (text, lang) = transcribe(c, pcm)
+                            if (text.isNotBlank() && !lang.equals("english", true) && isOn()) {
+                                val english = Translator.toEnglish(c, text, lang.replaceFirstChar { it.uppercase() })
+                                if (english.isNotBlank() && isOn()) heard(english, lang.replaceFirstChar { it.uppercase() })
+                            }
+                        }.start()
+                    }
+                    speech.reset()
+                }
+            }
+        } catch (e: Exception) {
+            failed("Auto-detect stopped: ${e.message}")
+        } finally {
+            try { mic.stop() } catch (_: Exception) { }
+            mic.release()
+        }
+    }
+
+    private fun write(out: java.io.ByteArrayOutputStream, s: ShortArray) {
+        for (v in s) { out.write(v.toInt() and 0xff); out.write((v.toInt() shr 8) and 0xff) }
+    }
+
+    private fun wav(pcm: ByteArray): ByteArray {
+        val b = java.nio.ByteBuffer.allocate(44 + pcm.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        b.put("RIFF".toByteArray()).putInt(36 + pcm.size).put("WAVE".toByteArray())
+        b.put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(RATE).putInt(RATE * 2)
+            .putShort(2).putShort(16)
+        b.put("data".toByteArray()).putInt(pcm.size).put(pcm)
+        return b.array()
+    }
+
+    /** Whisper: (what was said, in its own language) and the language's name. */
+    private fun transcribe(c: Context, pcm: ByteArray): Pair<String, String> {
+        val key = Prefs.cleanKey(Prefs.of(c).getString(Prefs.OPENAI, "").orEmpty())
+        val boundary = "sky" + System.nanoTime()
+        val conn = URL("https://api.openai.com/v1/audio/transcriptions").openConnection() as HttpURLConnection
+        return try {
+            conn.requestMethod = "POST"; conn.doOutput = true
+            conn.connectTimeout = 15000; conn.readTimeout = 30000
+            conn.setRequestProperty("Authorization", "Bearer $key")
+            conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            conn.outputStream.use { o ->
+                fun field(name: String, value: String) = o.write(("--$boundary\r\nContent-Disposition: form-data; " +
+                    "name=\"$name\"\r\n\r\n$value\r\n").toByteArray())
+                field("model", "whisper-1")
+                field("response_format", "verbose_json")
+                o.write(("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n" +
+                    "Content-Type: audio/wav\r\n\r\n").toByteArray())
+                o.write(wav(pcm))
+                o.write("\r\n--$boundary--\r\n".toByteArray())
+            }
+            if (conn.responseCode !in 200..299) return "" to ""
+            val j = JSONObject(conn.inputStream.bufferedReader().readText())
+            val segs = j.optJSONArray("segments")
+            // Drop the bits Whisper makes up from background noise.
+            val text = if (segs == null) j.optString("text") else (0 until segs.length())
+                .map { segs.getJSONObject(it) }
+                .filter { it.optDouble("no_speech_prob", 0.0) < 0.6 && it.optDouble("avg_logprob", 0.0) > -1.0 }
+                .joinToString(" ") { it.optString("text").trim() }
+            text.trim() to j.optString("language")
+        } catch (_: Exception) { "" to "" } finally { conn.disconnect() }
     }
 }

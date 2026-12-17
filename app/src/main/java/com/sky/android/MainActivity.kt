@@ -69,6 +69,23 @@ class MainActivity : Activity() {
         })
         keyStatus = label("", 13f, C.MUTED)
         col.addView(keyStatus)
+        col.addView(label("Optional: an OpenAI key lets the translator work out the language by " +
+            "itself (\"Sky, translate\"). Without it, name the language (\"Sky, translate French\").",
+            14f, C.MUTED).apply { setPadding(0, px(10), 0, px(4)) })
+        val openai = EditText(this).apply {
+            hint = "Paste your OpenAI API key (optional)"
+            setText(prefs.getString(Prefs.OPENAI, ""))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(C.TEXT)
+            setHintTextColor(C.MUTED)
+            background = box(C.PILL)
+            setPadding(px(14), px(12), px(14), px(12))
+        }
+        col.addView(openai, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        col.addView(button("Save OpenAI key") {
+            prefs.edit().putString(Prefs.OPENAI, Prefs.cleanKey(openai.text.toString())).apply()
+            Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
+        })
 
         // 2. Accessibility
         col.addView(heading("2. Turn Sky on"))

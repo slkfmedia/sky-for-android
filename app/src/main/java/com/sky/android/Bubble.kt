@@ -471,10 +471,22 @@ class Bubble(private val svc: SkyService) {
         recognizer?.cancel()
         VoiceService.instance?.holdMic()
         translating = true
+        trLastLang = ""
         trLang = code; trName = name
         trStarted = System.currentTimeMillis(); trLastHeard = trStarted
         trLoud = loud
         mini.busy = true
+        if (code == "auto" && !AutoTranslator.hasKey(svc)) {
+            trLang = "es-MX"; trName = "Spanish"
+            trShow("To work out the language by itself, add your OpenAI key in the Sky app. " +
+                "Translating Spanish for now. Tap me to stop.") { trListen() }
+            return
+        }
+        if (code == "auto") {
+            trShow("Translating whatever language I hear" + (if (loud) ", out loud" else "") +
+                ". Tap me to stop.") { trAuto() }
+            return
+        }
         trShow("Translating $name" + (if (loud) " out loud" else "") + ". Tap me to stop.") { trListen() }
     }
 
@@ -486,6 +498,30 @@ class Bubble(private val svc: SkyService) {
         mini.busy = false
         VoiceService.instance?.handoffDone()
         if (!quiet) { showReply("Stopped translating.", true); if (trLoud) say("Stopped translating.") }
+    }
+
+    private var trLastLang = ""
+
+    private fun trAuto() {
+        Thread {
+            AutoTranslator.run(svc, { translating }, { speaking },
+                heard = { english, lang -> main.post {
+                    if (!translating) return@post
+                    val line = if (lang != trLastLang) "($lang) $english" else english
+                    trLastLang = lang
+                    showReply(line, true)
+                    if (trLoud) say(english)
+                } },
+                quiet = { main.post {
+                    if (!translating) return@post
+                    translating = false
+                    mini.busy = false
+                    VoiceService.instance?.handoffDone()
+                    showReply("It's gone quiet, so I've stopped translating.", true)
+                    if (trLoud) say("It's gone quiet, so I've stopped translating.")
+                } },
+                failed = { msg -> main.post { stopTranslating(quiet = true); showReply(msg, false) } })
+        }.start()
     }
 
     /** Run once Sky has finished talking, so she never translates her own voice. */

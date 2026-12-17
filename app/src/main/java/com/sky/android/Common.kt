@@ -19,6 +19,7 @@ object C {
 
 object Prefs {
     const val KEY = "api_key"
+    const val OPENAI = "openai_key"
     const val AUTOPILOT = "autopilot"
     const val LINK = "link_code"
     const val WAKE = "wake"
