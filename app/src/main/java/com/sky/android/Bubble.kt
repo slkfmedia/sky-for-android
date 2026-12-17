@@ -451,6 +451,113 @@ class Bubble(private val svc: SkyService) {
         handleHeard(text)
     }
 
+    // ----- translator mode -----
+    @Volatile private var translating = false
+    private var trLang = "es-MX"
+    private var trName = "Spanish"
+    private var trLastHeard = 0L
+    private var trStarted = 0L
+
+    private var trLoud = false
+
+    /** Show (or, when loud, also say) a line while translating. */
+    private fun trShow(text: String, onDone: () -> Unit = {}) {
+        showReply(text, true)
+        if (trLoud) { say(text); afterSpeaking(onDone) } else onDone()
+    }
+
+    private fun startTranslating(code: String, name: String, loud: Boolean) {
+        session++
+        recognizer?.cancel()
+        VoiceService.instance?.holdMic()
+        translating = true
+        trLang = code; trName = name
+        trStarted = System.currentTimeMillis(); trLastHeard = trStarted
+        trLoud = loud
+        mini.busy = true
+        trShow("Translating $name" + (if (loud) " out loud" else "") + ". Tap me to stop.") { trListen() }
+    }
+
+    private fun stopTranslating(quiet: Boolean = false) {
+        if (!translating) return
+        translating = false
+        session++
+        recognizer?.cancel()
+        mini.busy = false
+        VoiceService.instance?.handoffDone()
+        if (!quiet) { showReply("Stopped translating.", true); if (trLoud) say("Stopped translating.") }
+    }
+
+    /** Run once Sky has finished talking, so she never translates her own voice. */
+    private fun afterSpeaking(then: () -> Unit) {
+        main.postDelayed({ if (speaking) afterSpeaking(then) else then() }, 250)
+    }
+
+    private fun trListen() {
+        if (!translating) return
+        val now = System.currentTimeMillis()
+        if (now - trLastHeard > 120_000 || now - trStarted > 30 * 60_000) {   // quiet for 2 min
+            translating = false
+            session++
+            mini.busy = false
+            VoiceService.instance?.handoffDone()
+            showReply("It's gone quiet, so I've stopped translating.", true)
+            if (trLoud) say("It's gone quiet, so I've stopped translating.")
+            return
+        }
+        val id = ++session
+        recognizer?.destroy()
+        recognizer = SpeechRecognizer.createSpeechRecognizer(svc).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onResults(results: Bundle?) {
+                    if (id != session || !translating) return
+                    val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull().orEmpty().trim()
+                    if (heard.isEmpty()) { trListen(); return }
+                    trLastHeard = System.currentTimeMillis()
+                    trListen()                                   // keep catching the next bit
+                    Thread {
+                        val english = Translator.toEnglish(svc, heard, trName)
+                        if (english.isNotBlank()) main.post {
+                            if (!translating) return@post
+                            if (trLoud) {
+                                session++                        // pause the mic while she talks
+                                recognizer?.cancel()
+                                trShow(english) { trListen() }
+                            } else showReply(english, true)      // text only: keep listening
+                        }
+                    }.start()
+                }
+
+                override fun onError(error: Int) {
+                    if (id != session || !translating) return
+                    if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                        error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
+                        stopTranslating(quiet = true)
+                        showReply("Sorry, this phone can't listen in $trName yet.", false)
+                        if (trLoud) say("Sorry, this phone can't listen in $trName yet.")
+                        return
+                    }
+                    main.postDelayed({ if (id == session) trListen() }, 300)
+                }
+
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, trLang)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, trLang)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L))
+        }
+    }
+
     private fun giveUp(showError: Boolean) {
         session++
         VoiceService.instance?.handoffDone()
@@ -492,6 +599,7 @@ class Bubble(private val svc: SkyService) {
 
     // ----- talking -----
     private fun listen() {
+        if (translating) { stopTranslating(); return }
         main.removeCallbacks(autoCollapse)
         VoiceService.instance?.let {
             tts?.stop()
@@ -575,6 +683,14 @@ class Bubble(private val svc: SkyService) {
             return
         }
         input.setText("")
+        // "Sky, translate (French)": listen to people nearby and tell you in English.
+        Translator.parse(text)?.let { (code, name) ->
+            remoteId?.let { svc.link?.reply(it, "Translating $name on the phone.") }
+            val loud = Regex("out ?loud|aloud|say it|speak|talk|read it|tell me|in my (ear|head)|headphone|earphone|earbud|airpod")
+                .containsMatchIn(text.lowercase())
+            startTranslating(code, name, loud)
+            return
+        }
         // Locked phone + an instant command that needs the screen: wake it, get the unlock
         // (face/fingerprint/PIN), then do it. Bigger jobs unlock inside the AI's steps.
         if (Unlock.needed(svc) && needsScreen(text) && quickMatches(text)) {

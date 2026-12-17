@@ -147,6 +147,12 @@ class VoiceService : Service() {
         handingOff = false
     }
 
+    /** Keep the wake-word listener off the mic (translator mode is using it). */
+    fun holdMic() {
+        handingOff = true
+        listening = false
+    }
+
     /** Decide whether you've finished talking (runs on every bit of audio). */
     private fun checkDone(b: Bubble) {
         if (!listening) return
