@@ -70,7 +70,7 @@ object Routine {
         var at = LocalDate.now().atTime(t).atZone(zone)
         if (!at.isAfter(java.time.ZonedDateTime.now())) at = at.plusDays(1)
         if (weekdaysOnly(c)) while (at.dayOfWeek.value >= 6) at = at.plusDays(1)   // skip Sat/Sun
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.toInstant().toEpochMilli(), pi)
+        setAlarm(am, at.toInstant().toEpochMilli(), pi)
     }
 }
 
@@ -160,7 +160,7 @@ object Reminders {
         for (i in 0 until a.length()) {
             val o = a.getJSONObject(i)
             val fire = o.getLong("at") - o.optInt("before", 0) * 60_000L
-            if (fire > now) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fire, pending(c, o.getInt("id")))
+            if (fire > now) setAlarm(am, fire, pending(c, o.getInt("id")))
         }
     }
 
@@ -206,4 +206,16 @@ class ReminderReceiver : BroadcastReceiver() {
         try { nm.notify((System.currentTimeMillis() % 100000).toInt(), n) } catch (_: Exception) { }
         SkyService.instance?.bubbleView?.announce(text)
     }
+}
+
+
+/** Fire at the exact minute, even when the phone is asleep (falls back to "close to" if not allowed). */
+fun setAlarm(am: AlarmManager, atMs: Long, pi: PendingIntent) {
+    try {
+        if (android.os.Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi)
+            return
+        }
+    } catch (_: SecurityException) { }
+    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi)
 }

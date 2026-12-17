@@ -173,7 +173,11 @@ class Agent(
             val first = JSONArray()
                 .put(JSONObject().put("type", "text").put("text",
                     recentContext() + request +
-                    "\n\n(Open right now: ${svc.currentApp()}. Take a screenshot if you need to see the screen.)"))
+                    "\n\n(Open right now: ${svc.currentApp()}. Take a screenshot if you need to see the screen." +
+                    (if (svc.isLocked()) " THE PHONE IS LOCKED: you can't tap or open apps. Do what you can " +
+                        "without the screen (look_up, reminders, calendar, routine, watch_messages, memory, use_pc); " +
+                        "if the request needs apps, tell the user in one sentence to unlock the phone and ask again." else "") +
+                    ")"))
             messages.put(JSONObject().put("role", "user").put("content", first))
             var system = SYSTEM + "\n" + (if (autopilot) RULE_AUTOPILOT else RULE_CAREFUL)
             val notes = savedNotes()

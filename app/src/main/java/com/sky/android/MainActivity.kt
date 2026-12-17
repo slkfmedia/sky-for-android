@@ -28,6 +28,7 @@ class MainActivity : Activity() {
     private lateinit var linkStatus: TextView
     private lateinit var errorText: TextView
     private lateinit var voiceStatus: TextView
+    private lateinit var sleepStatus: TextView
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val ticker = object : Runnable {
         override fun run() { refresh(); main.postDelayed(this, 2000) }
@@ -89,6 +90,16 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO,
                 Manifest.permission.POST_NOTIFICATIONS), 1)
         })
+        col.addView(button("Keep Sky running when my phone sleeps") {
+            try {
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    android.net.Uri.parse("package:$packageName")))
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        })
+        sleepStatus = label("", 13f, C.MUTED)
+        col.addView(sleepStatus)
         col.addView(button("Allow message watching") {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         })
@@ -271,6 +282,12 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        val free = pm.isIgnoringBatteryOptimizations(packageName)
+        sleepStatus.text = if (free) "\u2713 Sky keeps running while your phone sleeps"
+            else "Not yet: tap the button above and choose Allow. On Samsung also add Sky to " +
+                "Settings > Battery > Background usage limits > Never sleeping apps."
+        sleepStatus.setTextColor(if (free) C.DONE else C.MUTED)
         val p = Prefs.of(this)
         voiceStatus.text = "Voice: " + when {
             !p.getBoolean(Prefs.WAKE, true) -> "off (the switch below is off)"

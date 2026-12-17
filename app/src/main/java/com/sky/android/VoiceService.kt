@@ -77,7 +77,15 @@ class VoiceService : Service() {
         instance = this
     }
 
+    private var wake: android.os.PowerManager.WakeLock? = null
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (wake == null) {
+            // keeps "Sky" listening while the screen is off
+            wake = getSystemService(android.os.PowerManager::class.java)
+                .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "sky:listening")
+                .apply { setReferenceCounted(false); acquire() }
+        }
         try {
             startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } catch (e: Exception) {
@@ -94,6 +102,8 @@ class VoiceService : Service() {
     override fun onDestroy() {
         running = false
         instance = null
+        try { wake?.release() } catch (_: Exception) { }
+        wake = null
         super.onDestroy()
     }
 

@@ -130,6 +130,8 @@ class SkyService : AccessibilityService() {
         for (i in 0 until n.childCount) n.getChild(i)?.let { dump(it, depth + 1, sb, scale) }
     }
 
+    fun isLocked(): Boolean = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+
     /** Name of the app on screen right now. */
     fun currentApp(): String {
         val pkg = rootInActiveWindow?.packageName?.toString() ?: return "unknown"
