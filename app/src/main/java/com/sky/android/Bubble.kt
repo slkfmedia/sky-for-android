@@ -575,6 +575,23 @@ class Bubble(private val svc: SkyService) {
             return
         }
         input.setText("")
+        // Locked phone + an instant command that needs the screen: wake it, get the unlock
+        // (face/fingerprint/PIN), then do it. Bigger jobs unlock inside the AI's steps.
+        if (Unlock.needed(svc) && needsScreen(text) && quickMatches(text)) {
+            busy = true
+            Thread {
+                val ok = Unlock.ask(svc, { announce(it) })
+                main.post {
+                    busy = false
+                    if (ok) submit(raw, byVoice, remoteId)
+                    else {
+                        mini.flash(C.ERR)
+                        remoteId?.let { svc.link?.reply(it, "The phone is locked.") }
+                    }
+                }
+            }.start()
+            return
+        }
         // Simple commands ("open Discord", "go home") happen instantly, no AI needed.
         quick(text)?.let { done ->
             remoteId?.let { svc.link?.reply(it, done) }
@@ -606,6 +623,36 @@ class Bubble(private val svc: SkyService) {
                 if (byVoice) say(reply)
             }
         }.start()
+    }
+
+    /** Speak from any thread. */
+    fun announce(text: String) = main.post { say(text) }
+
+    /** Instant commands that need the screen (open an app, go home, send). */
+    private fun needsScreen(text: String): Boolean {
+        var t = text.lowercase().trim().trimEnd('.', '!', '?')
+        for (p in listOf("please ", "can you ", "could you ", "hey ")) t = t.removePrefix(p)
+        t = t.trim()
+        if (t.contains("routine") || t == "good morning") return false
+        if (Regex("^(text|send (a )?(text|text message|sms) to) ").containsMatchIn(t)) return false
+        return true
+    }
+
+    /** Would quick() handle this? (Checks only; doesn't do anything.) */
+    private fun quickMatches(text: String): Boolean {
+        var t = text.lowercase().trim().trimEnd('.', '!', '?')
+        for (p in listOf("please ", "can you ", "could you ", "hey ")) t = t.removePrefix(p)
+        t = t.trim()
+        if (t in setOf("go home", "home", "home screen", "go to the home screen", "go to home screen",
+                "go back", "back", "show notifications", "open notifications", "notifications",
+                "recent apps", "show recent apps", "recents", "send", "send it", "send that",
+                "hit send", "press send", "send the message", "send message", "send the text",
+                "send this", "go ahead and send it", "go ahead and send")) return true
+        if (" and " in t || " then " in t || " to " in t.removePrefix("go to ")) return false
+        val m = Regex("^(open|launch|start|pull up|bring up|go to)\\s+(up\\s+)?(the\\s+|my\\s+)?(.+?)(\\s+app)?$")
+            .find(t) ?: return false
+        val name = m.groupValues[4].trim()
+        return name.isNotEmpty() && name.split(" ").size <= 3
     }
 
     private fun say(text: String) {

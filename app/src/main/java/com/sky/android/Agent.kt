@@ -148,6 +148,8 @@ private const val TOOLS_JSON = """[
   "input_schema":{"type":"object","properties":{"fact":{"type":"string"}},"required":["fact"]}},
  {"name":"forget","description":"Delete saved facts that contain these words.",
   "input_schema":{"type":"object","properties":{"words":{"type":"string"}},"required":["words"]}},
+ {"name":"unlock_phone","description":"Wake the screen and ask the user to unlock the phone (face, fingerprint or PIN). Use it when the phone is locked and the request needs apps or the screen. Waits for the unlock, then returns what's on screen.",
+  "input_schema":{"type":"object","properties":{}}},
  {"name":"wait","description":"Wait a few seconds for something to load.",
   "input_schema":{"type":"object","properties":{"seconds":{"type":"number"}},"required":["seconds"]}}
 ]"""
@@ -207,10 +209,10 @@ class Agent(
                 .put(JSONObject().put("type", "text").put("text",
                     recentContext() + request +
                     "\n\n(Open right now: ${svc.currentApp()}." +
-                    (if (svc.isLocked()) "" else "\n" + screenText()) +
-                    (if (svc.isLocked()) " THE PHONE IS LOCKED: you can't tap or open apps. Do what you can " +
-                        "without the screen (look_up, reminders, calendar, routine, watch_messages, memory, use_pc); " +
-                        "if the request needs apps, tell the user in one sentence to unlock the phone and ask again." else "") +
+                    (if (Unlock.needed(svc)) "" else "\n" + screenText()) +
+                    (if (Unlock.needed(svc)) " THE PHONE IS LOCKED or the screen is off. Things that don't need " +
+                        "the screen (look_up, reminders, calendar, routine, watch_messages, memory, use_pc) work as is. " +
+                        "If the request needs apps or the screen, call unlock_phone first, then carry on." else "") +
                     ")"))
             messages.put(JSONObject().put("role", "user").put("content", first))
             var system = SYSTEM + "\n" + (if (autopilot) RULE_AUTOPILOT else RULE_CAREFUL)
@@ -401,6 +403,7 @@ class Agent(
             "press" -> "Pressing ${a.optString("key")}"
             "open_app" -> "Opening ${a.optString("name")}"
             "wait" -> "Waiting"
+            "unlock_phone" -> "Waiting for you to unlock"
             "use_pc" -> "Asking your PC"
             "look_up" -> "Looking it up"
             "tap_text" -> "Tapping"
@@ -478,6 +481,10 @@ class Agent(
                     return out.put("content", "Switched to ${p.name}. (She already said hello; just say Done.)")
                 }
                 "look_up" -> return out.put("content", Web.lookUp(svc, a.getString("question")))
+                "unlock_phone" -> return out.put("content",
+                    if (Unlock.ask(svc, { ui.announce(it) })) "Unlocked. " + settledScreen()
+                    else "The phone wasn't unlocked. Tell the user in one short sentence that you need " +
+                        "it unlocked for this.")
                 "watch_messages" -> return out.put("content", Watch.add(svc, Watch.Rule(
                     a.getString("who"), a.optString("app"), a.optString("action", "read"), a.optString("style"))))
                 "stop_watching" -> return out.put("content", Watch.remove(svc, a.getString("who")))
