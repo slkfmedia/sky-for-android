@@ -95,16 +95,16 @@ class SkyService : AccessibilityService() {
         return null
     }
 
-    fun readScreen(scale: Float): String {
+    fun readScreen(scale: Float, limit: Int = 15000): String {
         val sb = StringBuilder()
         val roots = windows.mapNotNull { it.root }.ifEmpty { listOfNotNull(rootInActiveWindow) }
-        for (r in roots) dump(r, 0, sb, scale)
+        for (r in roots) dump(r, 0, sb, scale, limit)
         if (sb.isEmpty()) return "Nothing readable on screen."
-        return "Items on screen. (x,y) are tap points in screenshot coordinates:\n" + sb.toString().take(15000)
+        return "Items on screen. (x,y) are tap points:\n" + sb.toString().take(limit)
     }
 
-    private fun dump(n: AccessibilityNodeInfo, depth: Int, sb: StringBuilder, scale: Float) {
-        if (depth > 50 || sb.length > 15000) return
+    private fun dump(n: AccessibilityNodeInfo, depth: Int, sb: StringBuilder, scale: Float, limit: Int) {
+        if (depth > 50 || sb.length > limit) return
         if (n.packageName?.toString() == packageName) return          // skip Sky's own bubble
         val t = n.text?.toString()?.trim().orEmpty()
         val d = n.contentDescription?.toString()?.trim().orEmpty()
@@ -127,7 +127,7 @@ class SkyService : AccessibilityService() {
             if (flags.isNotEmpty()) sb.append(" {").append(flags).append("}")
             sb.append('\n')
         }
-        for (i in 0 until n.childCount) n.getChild(i)?.let { dump(it, depth + 1, sb, scale) }
+        for (i in 0 until n.childCount) n.getChild(i)?.let { dump(it, depth + 1, sb, scale, limit) }
     }
 
     fun isLocked(): Boolean = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked

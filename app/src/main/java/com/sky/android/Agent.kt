@@ -14,11 +14,18 @@ private const val FAST_MODEL = "claude-haiku-5-5"     // quick everyday model
 private const val SMART_MODEL = "claude-sonnet-5-5"   // slower, for harder jobs
 private const val MAX_STEPS = 40
 private const val MAX_EDGE = 1024
-private const val KEEP_IMAGES = 3
+private const val KEEP_IMAGES = 2
+private val SCREEN_TOOLS = setOf("tap", "long_press", "swipe", "type_text", "press", "open_app",
+    "wait", "tap_text", "send_email", "confirm_payment")
 
-private const val SYSTEM = """You are Sky, a helper running on the user's Android phone. You can see the
-phone's screen through screenshots and control it with tools. Coordinates are pixels in the
-most recent screenshot you were shown.
+private const val SYSTEM = """You are Sky, a helper running on the user's Android phone. You see the phone's
+screen mainly as a text list of what's on it (buttons, text, text boxes, each with an (x,y) tap
+point) and control it with tools. Coordinates from that list and from screenshots are the same.
+- SPEED MATTERS MOST. The screen list comes with the request and again automatically after
+  every batch of actions, so you rarely need read_screen. Only take a screenshot when the list
+  isn't enough (pictures, video, games, colours, a nearly empty list or a black screen).
+- When you already know the next few steps, call several tools in ONE turn instead of one at
+  a time, e.g. open_app + tap_text the search box + type_text + press enter. They run in order.
 - To start an app, use open_app instead of looking for its icon.
 - Use read_screen to get exact tap points for buttons, text and list items, especially
   small targets, and whenever a screenshot is black (some apps hide their screen).
@@ -74,7 +81,7 @@ most recent screenshot you were shown.
 - When the user asks you to send, text, message, reply, post or email something, finish the
   job: actually press Send and check it went through. Never leave it as an unsent draft.
 - To scroll down a page, swipe upward (from lower on the screen to higher).
-- Your own floating bubble is hidden from screenshots; never tap it.
+- Your own floating bubble is left out of the screen list and screenshots; never tap it.
 - If the user only asks a question about what's on screen, just answer it.
 - Spoken requests are transcribed and may include misheard words or background chatter
   (a TV, other people). Act only on what is clearly said to you. For names, use the
@@ -158,11 +165,37 @@ class Agent(
     private val remote: Boolean,
 ) {
     @Volatile var stop = false
-    private var scale = 1f
+    private var changed = false
+    // Same scale for the screen list, screenshots and taps, set once from the screen size.
+    private var scale = svc.getSystemService(android.view.WindowManager::class.java)
+        .maximumWindowMetrics.bounds.let { b ->
+            val longest = max(b.width(), b.height())
+            if (longest > MAX_EDGE) longest.toFloat() / MAX_EDGE else 1f
+        }
     private val link = svc.link
     private val model = if (Prefs.of(svc).getBoolean(Prefs.SMART, false)) SMART_MODEL else FAST_MODEL
     private val tools = JSONArray(TOOLS_JSON).also {
         if (!remote && link != null) it.put(JSONObject(USE_PC_JSON))
+    }
+    private val cachedTools = JSONArray(tools.toString()).also {
+        it.getJSONObject(it.length() - 1).put("cache_control", JSONObject().put("type", "ephemeral"))
+    }
+
+    private fun screenText(): String = try {
+        "SCREEN " + svc.readScreen(scale, 6000)
+    } catch (_: Exception) { "SCREEN: (couldn't read it)" }
+
+    /** Wait until the screen stops changing (usually 0.2-0.6 s), then read it. */
+    private fun settledScreen(): String {
+        Thread.sleep(150)
+        var prev = screenText()
+        for (i in 0 until 8) {
+            Thread.sleep(150)
+            val cur = screenText()
+            if (cur == prev) return cur
+            prev = cur
+        }
+        return prev
     }
 
     fun run(request: String): Pair<String, Boolean> {
@@ -173,7 +206,8 @@ class Agent(
             val first = JSONArray()
                 .put(JSONObject().put("type", "text").put("text",
                     recentContext() + request +
-                    "\n\n(Open right now: ${svc.currentApp()}. Take a screenshot if you need to see the screen." +
+                    "\n\n(Open right now: ${svc.currentApp()}." +
+                    (if (svc.isLocked()) "" else "\n" + screenText()) +
                     (if (svc.isLocked()) " THE PHONE IS LOCKED: you can't tap or open apps. Do what you can " +
                         "without the screen (look_up, reminders, calendar, routine, watch_messages, memory, use_pc); " +
                         "if the request needs apps, tell the user in one sentence to unlock the phone and ask again." else "") +
@@ -216,12 +250,26 @@ class Agent(
                 }
                 messages.put(JSONObject().put("role", "assistant").put("content", content))
                 val results = JSONArray()
+                changed = false
                 for (i in 0 until content.length()) {
                     val block = content.getJSONObject(i)
                     when (block.optString("type")) {
                         "text" -> block.optString("text").trim().let { if (it.isNotEmpty()) last = it }
                         "tool_use" -> results.put(doTool(block))
                     }
+                }
+                if (changed && results.length() > 0 && !stop) {
+                    // One look at the screen after the whole batch, as text (much faster than a picture).
+                    val lastResult = results.getJSONObject(results.length() - 1)
+                    val parts = lastResult.optJSONArray("content")
+                        ?: JSONArray().put(JSONObject().put("type", "text")
+                            .put("text", lastResult.optString("content", "Done.")))
+                    val screen = settledScreen()
+                    if (screen.lines().size < 4) {
+                        parts.put(JSONObject().put("type", "text").put("text", "Screen now (picture):"))
+                        parts.put(shot())
+                    } else parts.put(JSONObject().put("type", "text").put("text", screen))
+                    lastResult.put("content", parts)
                 }
                 if (resp.optString("stop_reason") != "tool_use") {
                     finished = true
@@ -286,8 +334,9 @@ class Agent(
             val body = JSONObject()
                 .put("model", model)
                 .put("max_tokens", 800)
-                .put("system", system)
-                .put("tools", tools)
+                .put("system", JSONArray().put(JSONObject().put("type", "text").put("text", system)
+                    .put("cache_control", JSONObject().put("type", "ephemeral"))))
+                .put("tools", cachedTools)
                 .put("messages", messages)
             conn.outputStream.use { it.write(body.toString().toByteArray()) }
             val code = conn.responseCode
@@ -374,8 +423,14 @@ class Agent(
                     "Typed." else "No text box is selected. Tap the text box first, then type."
                 "press" -> note = svc.press(a.getString("key"))
                 "open_app" -> {
+                    val before = svc.currentApp()
                     note = svc.openApp(a.getString("name"))
-                    Thread.sleep(900)
+                    // Wait only until the app is actually up (instead of a fixed second).
+                    for (i in 0 until 25) {
+                        Thread.sleep(80)
+                        if (svc.currentApp() != before) break
+                    }
+                    Thread.sleep(250)
                 }
                 "wait" -> Thread.sleep((a.optDouble("seconds", 1.0).coerceIn(0.0, 10.0) * 1000).toLong())
                 "remember" -> {
@@ -451,10 +506,9 @@ class Agent(
         } catch (e: Exception) {
             note = "That didn't work: ${e.message}"
         }
-        Thread.sleep(250)   // let the screen update
-        return out.put("content", JSONArray()
-            .put(JSONObject().put("type", "text").put("text", "$note Here's the screen now."))
-            .put(shot()))
+        if (name == "screenshot") return out.put("content", JSONArray().put(shot()))
+        if (name in SCREEN_TOOLS) changed = true
+        return out.put("content", JSONArray().put(JSONObject().put("type", "text").put("text", note)))
     }
 
     private fun savedNotes(): JSONArray = try {
@@ -481,8 +535,22 @@ class Agent(
         Prefs.of(svc).edit().putString(Prefs.HISTORY, h.toString()).apply()
     }
 
-    /** Drop older screenshots so each request stays small and cheap. */
+    /** Drop older screenshots and screen lists so each request stays small and quick. */
     private fun prune(messages: JSONArray) {
+        var lists = 0
+        for (i in messages.length() - 1 downTo 1) {
+            val inner = messages.getJSONObject(i).optJSONArray("content") ?: continue
+            for (j in 0 until inner.length()) {
+                val parts = inner.optJSONObject(j)?.optJSONArray("content") ?: continue
+                for (k in 0 until parts.length()) {
+                    val p = parts.optJSONObject(k) ?: continue
+                    if (p.optString("type") == "text" && p.optString("text").startsWith("SCREEN ")) {
+                        lists++
+                        if (lists > 2) parts.put(k, JSONObject().put("type", "text").put("text", "[older screen list removed]"))
+                    }
+                }
+            }
+        }
         var seen = 0
         val removed = { JSONObject().put("type", "text").put("text", "[older screenshot removed]") }
         for (i in messages.length() - 1 downTo 0) {
