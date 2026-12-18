@@ -375,9 +375,14 @@ class SkyService : AccessibilityService() {
             ?: apps.firstOrNull { it.second.length > 2 && lower.contains(it.second.lowercase()) }
             ?: return "No app called '$q'. Installed apps: " +
                 apps.map { it.second }.sorted().joinToString(", ").take(2000)
-        val intent = pm.getLaunchIntentForPackage(match.first.activityInfo.packageName)
+        val pkg = match.first.activityInfo.packageName
+        // Already on screen: launching it again can make it close and restart, so don't.
+        if (rootInActiveWindow?.packageName?.toString() == pkg)
+            return "${match.second} is already open on screen. Don't open it again; just use it."
+        val intent = pm.getLaunchIntentForPackage(pkg)
             ?: return "Couldn't open ${match.second}."
-        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        // Same as tapping its icon: brings it back where you left it instead of restarting it.
+        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
         return "Opened ${match.second}."
     }
 }

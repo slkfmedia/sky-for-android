@@ -26,6 +26,12 @@ point) and control it with tools. Coordinates from that list and from screenshot
   isn't enough (pictures, video, games, colours, a nearly empty list or a black screen).
 - When you already know the next few steps, call several tools in ONE turn instead of one at
   a time, e.g. open_app + tap_text the search box + type_text + press enter. They run in order.
+- If the app you need is already on screen, don't call open_app; just work in it. Never open
+  the same app twice, and never press home or back to "restart" an app.
+- "Translate this page / profile / post / message / screen": read_screen (and take a
+  screenshot if the words are inside pictures), then answer with an English translation of
+  every bit that isn't English, grouped simply ("Bio: ...", "Her message: ..."). Don't tap
+  anything. If it's all English already, say so in one line.
 - To start an app, use open_app instead of looking for its icon.
 - Use read_screen to get exact tap points for buttons, text and list items, especially
   small targets, and whenever a screenshot is black (some apps hide their screen).
@@ -168,6 +174,7 @@ class Agent(
 ) {
     @Volatile var stop = false
     private var changed = false
+    private val opened = mutableSetOf<String>()   // apps opened during this task
     // Same scale for the screen list, screenshots and taps, set once from the screen size.
     private var scale = svc.getSystemService(android.view.WindowManager::class.java)
         .maximumWindowMetrics.bounds.let { b ->
@@ -426,6 +433,13 @@ class Agent(
                     "Typed." else "No text box is selected. Tap the text box first, then type."
                 "press" -> note = svc.press(a.getString("key"))
                 "open_app" -> {
+                    val app = a.getString("name").trim().lowercase()
+                    if (app in opened) {
+                        return out.put("content", "You already opened $app in this task and it's still " +
+                            "open. Don't open it again (that makes it close and restart). Work in it, " +
+                            "or say what's wrong.")
+                    }
+                    opened.add(app)
                     val before = svc.currentApp()
                     note = svc.openApp(a.getString("name"))
                     // Wait only until the app is actually up (instead of a fixed second).

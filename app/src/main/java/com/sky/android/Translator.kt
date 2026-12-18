@@ -40,6 +40,11 @@ object Translator {
         val asks = Regex("\\btranslat(e|or|ing)\\b").containsMatchIn(t) ||
             Regex("what (are|is) (they|he|she|that person|these people|those people) saying").containsMatchIn(t)
         if (!asks) return null
+        // "translate this page / profile / message": read the screen instead of listening.
+        if (Regex("\\b(this|the|that|my|these|those|her|his|their)\\s+(page|screen|profile|post|posts|" +
+                "message|messages|comment|comments|text|bio|caption|picture|photo|image|website|site|" +
+                "article|menu|sign|email|chat|tweet|reply|description|review|reviews|app|document)\\b|" +
+                "on (the|my) screen").containsMatchIn(t)) return null
         // "translate this text into Spanish for me" is a normal job, not listening mode.
         if (Regex("\\b(in ?to|to) (english|spanish|french|\\w+ish)\\b").containsMatchIn(t) &&
             !t.contains("listen") && !t.contains("saying") && !t.contains("conversation")) return null
