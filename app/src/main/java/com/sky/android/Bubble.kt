@@ -459,6 +459,9 @@ class Bubble(private val svc: SkyService) {
     private var trStarted = 0L
 
     private var trLoud = false
+    private var trTwoWay = false
+    private var trTheirName = ""     // the other person's language, once heard (or named)
+    private var trTheirCode = ""
 
     /** Show (or, when loud, also say) a line while translating. */
     private fun trShow(text: String, onDone: () -> Unit = {}) {
@@ -466,7 +469,10 @@ class Bubble(private val svc: SkyService) {
         if (trLoud) { say(text); afterSpeaking(onDone) } else onDone()
     }
 
-    private fun startTranslating(code: String, name: String, loud: Boolean) {
+    private fun startTranslating(code: String, name: String, loud: Boolean, twoWay: Boolean = false) {
+        trTwoWay = twoWay
+        trTheirName = if (code == "auto") "" else name
+        trTheirCode = if (code == "auto") "" else code
         session++
         recognizer?.cancel()
         VoiceService.instance?.holdMic()
@@ -476,6 +482,19 @@ class Bubble(private val svc: SkyService) {
         trStarted = System.currentTimeMillis(); trLastHeard = trStarted
         trLoud = loud
         mini.busy = true
+        if (twoWay && !AutoTranslator.hasKey(svc)) {
+            trTwoWay = false
+            if (code == "auto") { trLang = "es-MX"; trName = "Spanish" }
+            trShow("Two-way needs your OpenAI key in the Sky app, so I'll just translate " +
+                "them into English for now. Tap me to stop.") { trListen() }
+            return
+        }
+        if (twoWay) {
+            trShow("Conversation mode. I'll tell you what they say, and say what you say " +
+                (if (trTheirName.isEmpty()) "in their language" else "in $trTheirName") +
+                ". Tap me to stop.") { trAuto() }
+            return
+        }
         if (code == "auto" && !AutoTranslator.hasKey(svc)) {
             trLang = "es-MX"; trName = "Spanish"
             trShow("To work out the language by itself, add your OpenAI key in the Sky app. " +
@@ -509,6 +528,12 @@ class Bubble(private val svc: SkyService) {
                     if (!translating) return@post
                     val line = if (lang != trLastLang) "($lang) $english" else english
                     trLastLang = lang
+                    if (trTwoWay) {                     // remember who we're talking to
+                        Translator.codeFor(lang)?.let { trTheirCode = it; trTheirName = lang }
+                        showReply(line, true)
+                        say(english)                    // conversations are always out loud
+                        return@post
+                    }
                     showReply(line, true)
                     if (trLoud) say(english)
                 } },
@@ -520,8 +545,33 @@ class Bubble(private val svc: SkyService) {
                     showReply("It's gone quiet, so I've stopped translating.", true)
                     if (trLoud) say("It's gone quiet, so I've stopped translating.")
                 } },
-                failed = { msg -> main.post { stopTranslating(quiet = true); showReply(msg, false) } })
+                failed = { msg -> main.post { stopTranslating(quiet = true); showReply(msg, false) } },
+                mine = if (!trTwoWay) null else { said -> trSayForThem(said) })
         }.start()
+    }
+
+    /** Conversation mode: say what the user said, in the other person's language. */
+    private fun trSayForThem(said: String) {
+        val name = trTheirName
+        if (name.isEmpty()) {
+            main.post { if (translating) showReply("I'll speak for you once I hear their language.", true) }
+            return
+        }
+        val out = Translator.fromEnglish(svc, said, name)
+        if (out.isBlank()) return
+        main.post {
+            if (!translating) return@post
+            showReply("($name) $out", true)
+            sayIn(out, trTheirCode)
+        }
+    }
+
+    /** Say something in another language, then go back to Sky's usual voice. */
+    private fun sayIn(text: String, code: String) {
+        val t = tts ?: return
+        try { t.language = java.util.Locale.forLanguageTag(code) } catch (_: Exception) { }
+        say(text)
+        afterSpeaking { pickBestVoice() }
     }
 
     /** Run once Sky has finished talking, so she never translates her own voice. */
@@ -724,7 +774,7 @@ class Bubble(private val svc: SkyService) {
             remoteId?.let { svc.link?.reply(it, "Translating $name on the phone.") }
             val loud = Regex("out ?loud|aloud|say it|speak|talk|read it|tell me|in my (ear|head)|headphone|earphone|earbud|airpod")
                 .containsMatchIn(text.lowercase())
-            startTranslating(code, name, loud)
+            startTranslating(code, name, loud, Translator.twoWay(text))
             return
         }
         // Locked phone + an instant command that needs the screen: wake it, get the unlock

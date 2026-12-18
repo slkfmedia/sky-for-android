@@ -47,6 +47,43 @@ object Translator {
         return lang ?: ("auto" to "any language")  // no language named: work it out
     }
 
+    /** Speech code for a language name such as "spanish" (from Whisper), or null. */
+    fun codeFor(name: String): String? = LANGS[name.lowercase().trim()]?.first
+
+    /** Is this a request to translate both ways (a conversation)? */
+    fun twoWay(text: String): Boolean = Regex(
+        "conversation|between|both ways|two.?way|back and forth|me and (him|her|them)|" +
+        "(him|her|them) and me|talk(ing)? (to|with)|for (him|her|them)|so (he|she|they) can understand")
+        .containsMatchIn(text.lowercase())
+
+    /** Turn what the user said in English into natural [language] to be said out loud. */
+    fun fromEnglish(c: Context, said: String, language: String): String = ask(c, said,
+        "You are a live interpreter. The user just said this in English to someone who speaks " +
+        "$language; the speech-to-text may have small mistakes. Translate it into short, natural, " +
+        "spoken $language, fixing obvious mishearings. Output only the translation, no notes or " +
+        "quotes. If it's empty or meaningless noise, output nothing at all.")
+
+    private fun ask(c: Context, heard: String, system: String): String {
+        val key = Prefs.cleanKey(Prefs.of(c).getString(Prefs.KEY, "").orEmpty())
+        if (key.isBlank()) return ""
+        val conn = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
+        return try {
+            conn.requestMethod = "POST"; conn.doOutput = true
+            conn.connectTimeout = 15000; conn.readTimeout = 30000
+            conn.setRequestProperty("content-type", "application/json")
+            conn.setRequestProperty("x-api-key", key)
+            conn.setRequestProperty("anthropic-version", "2023-06-01")
+            val body = JSONObject().put("model", "claude-haiku-5-5").put("max_tokens", 500)
+                .put("system", system)
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", heard)))
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            if (conn.responseCode !in 200..299) return ""
+            val r = JSONObject(conn.inputStream.bufferedReader().readText()).getJSONArray("content")
+            (0 until r.length()).map { r.getJSONObject(it) }.filter { it.optString("type") == "text" }
+                .joinToString("") { it.optString("text") }.trim()
+        } catch (_: Exception) { "" } finally { conn.disconnect() }
+    }
+
     /** Turn what was overheard into natural English. Empty string = nothing worth saying. */
     fun toEnglish(c: Context, heard: String, language: String): String {
         val key = Prefs.cleanKey(Prefs.of(c).getString(Prefs.KEY, "").orEmpty())
@@ -89,7 +126,8 @@ object AutoTranslator {
      */
     @android.annotation.SuppressLint("MissingPermission")
     fun run(c: Context, isOn: () -> Boolean, isSpeaking: () -> Boolean,
-            heard: (String, String) -> Unit, quiet: () -> Unit, failed: (String) -> Unit) {
+            heard: (String, String) -> Unit, quiet: () -> Unit, failed: (String) -> Unit,
+            mine: ((String) -> Unit)? = null) {
         Thread.sleep(350)                                   // let the wake-word listener let go
         val size = maxOf(android.media.AudioRecord.getMinBufferSize(RATE,
             android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT), 8192)
@@ -138,7 +176,9 @@ object AutoTranslator {
                         val pcm = speech.toByteArray()
                         Thread {
                             val (text, lang) = transcribe(c, pcm)
-                            if (text.isNotBlank() && !lang.equals("english", true) && isOn()) {
+                            if (text.isNotBlank() && lang.equals("english", true) && isOn()) {
+                                mine?.invoke(text)          // the user talking, in a conversation
+                            } else if (text.isNotBlank() && lang.isNotBlank() && isOn()) {
                                 val english = Translator.toEnglish(c, text, lang.replaceFirstChar { it.uppercase() })
                                 if (english.isNotBlank() && isOn()) heard(english, lang.replaceFirstChar { it.uppercase() })
                             }
