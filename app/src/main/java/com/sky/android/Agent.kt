@@ -12,7 +12,7 @@ import kotlin.math.roundToInt
 
 private const val FAST_MODEL = "claude-haiku-5-5"     // quick everyday model
 private const val SMART_MODEL = "claude-sonnet-5-5"   // slower, for harder jobs
-private const val MAX_STEPS = 40
+private const val MAX_STEPS = 25
 private const val MAX_EDGE = 1024
 private const val KEEP_IMAGES = 2
 private val SCREEN_TOOLS = setOf("tap", "long_press", "swipe", "type_text", "press", "open_app",
@@ -237,8 +237,12 @@ class Agent(
                 "something on their PC (Photoshop, After Effects, files on the computer, Discord " +
                 "on the PC), use use_pc."
             var finished = false
+            val limit = System.currentTimeMillis() + 150_000   // give up after 2.5 minutes
+            val seen = HashMap<String, Int>()
             for (step in 0 until MAX_STEPS) {
                 if (stop) return Pair("Stopped.", false)
+                if (System.currentTimeMillis() > limit)
+                    return Pair("That was taking too long, so I stopped. Try asking a different way.", false)
                 ui.setStatus("Thinking")
                 val resp = call(system, messages)
                 val raw = resp.getJSONArray("content")
@@ -264,7 +268,27 @@ class Agent(
                     val block = content.getJSONObject(i)
                     when (block.optString("type")) {
                         "text" -> block.optString("text").trim().let { if (it.isNotEmpty()) last = it }
-                        "tool_use" -> results.put(doTool(block))
+                        "tool_use" -> {
+                            val r = doTool(block)
+                            // Stuck doing the same step over and over? Warn, then give up.
+                            val nm = block.optString("name")
+                            val sig = nm + block.optJSONObject("input")?.toString()
+                            val n = (seen[sig] ?: 0) + 1
+                            seen[sig] = n
+                            if (nm !in setOf("screenshot", "read_screen", "wait", "swipe")) {
+                                if (n >= 5) return Pair("I kept getting stuck on the same step, so I stopped.", false)
+                                if (n == 3) {
+                                    val parts = r.optJSONArray("content") ?: JSONArray().put(
+                                        JSONObject().put("type", "text").put("text", r.optString("content")))
+                                    parts.put(JSONObject().put("type", "text").put("text",
+                                        "You've done this exact step 3 times and it isn't working. Stop " +
+                                        "repeating it: try another way once, or tell the user in one short " +
+                                        "sentence what's in the way."))
+                                    r.put("content", parts)
+                                }
+                            }
+                            results.put(r)
+                        }
                     }
                 }
                 if (changed && results.length() > 0 && !stop) {
