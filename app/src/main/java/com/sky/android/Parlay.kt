@@ -123,7 +123,9 @@ class ParlayReceiver : BroadcastReceiver() {
                         .setAutoCancel(true)
                         .build()
                     try { nm.notify(7177, n) } catch (_: Exception) { }
-                    SkyService.instance?.bubbleView?.post { SkyService.instance?.bubbleView?.announce(msg) }
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        SkyService.instance?.bubbleView?.announce(msg)
+                    }
                 }
             } finally { done.finish() }
         }.start()

@@ -29,8 +29,16 @@ point) and control it with tools. Coordinates from that list and from screenshot
   in one short line (team or pick, odds, where that price is), then the combined odds and what
   $10 would pay. For Polymarket, multiply the leg prices to get the combo price (e.g. 60c x 55c =
   33c, so $10 pays about $30). Remind them in a few words that odds move and nothing is a sure
-  thing. Don't place a bet or open an app unless they ask; if they ask you to place it in the
-  Polymarket app, build the combo there and use confirm_payment before the final tap.
+  thing. Works for ANY betting site or app (DraftKings, FanDuel, BetMGM, Caesars, ESPN Bet,
+  Fanatics, bet365, Hard Rock, PrizePicks, Underdog, Kalshi, Polymarket...): if they name one,
+  use that site's own prices for every leg (find_odds for that site) and say if another site has
+  a better price. Don't place a bet or open an app unless they ask.
+- "Make / put in the parlay on <app>": open_app that app, then for each leg search the team or
+  game, tap the right pick (check the line and odds match), so it lands on the bet slip /
+  combo. Enter the stake they said (ask nothing; if none given, leave the stake empty and tell
+  them). If a leg's line changed in the app, say so and use the app's current line. Before the
+  final Place Bet / Buy tap, call confirm_payment with the stake and the app, then tap it.
+  If the app needs a login, location check or ID, stop and tell them in one sentence.
   After suggesting a parlay, ALWAYS call save_parlay with every leg, its odds, where, and game time.
 - "I'm placing it / making the bet / check my parlay / are the odds still good": call
   get_saved_parlay, then find_odds for those same legs, and compare out loud: "At 9:50 the
