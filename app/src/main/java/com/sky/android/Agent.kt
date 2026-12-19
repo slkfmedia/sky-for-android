@@ -31,6 +31,12 @@ point) and control it with tools. Coordinates from that list and from screenshot
   33c, so $10 pays about $30). Remind them in a few words that odds move and nothing is a sure
   thing. Don't place a bet or open an app unless they ask; if they ask you to place it in the
   Polymarket app, build the combo there and use confirm_payment before the final tap.
+  After suggesting a parlay, ALWAYS call save_parlay with every leg, its odds, where, and game time.
+- "I'm placing it / making the bet / check my parlay / are the odds still good": call
+  get_saved_parlay, then find_odds for those same legs, and compare out loud: "At 9:50 the
+  Chiefs were minus 3 at minus 110 on FanDuel; now it's minus 3.5, so ..." and say clearly
+  whether to lock it in, swap a leg (suggest the swap), or wait. Then save_parlay the new odds.
+- "Keep an eye on it / watch the odds": watch_parlay (until the first game starts if known).
 - SPEED MATTERS MOST. The screen list comes with the request and again automatically after
   every batch of actions, so you rarely need read_screen. Only take a screenshot when the list
   isn't enough (pictures, video, games, colours, a nearly empty list or a black screen).
@@ -160,6 +166,13 @@ private const val TOOLS_JSON = """[
   "input_schema":{"type":"object","properties":{"voice":{"type":"string"}},"required":["voice"]}},
  {"name":"find_odds","description":"Get CURRENT betting lines for games or a sport/date (e.g. 'all NFL games this Sunday', 'Chiefs vs Bills tonight') from many sportsbooks plus Polymarket, with the best price per side. Use before suggesting any parlay or bet.",
   "input_schema":{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}},
+ {"name":"save_parlay","description":"Save the parlay you just suggested, with each leg's odds, where that price was, and the game times, so the odds can be re-checked later.",
+  "input_schema":{"type":"object","properties":{"legs":{"type":"string"}},"required":["legs"]}},
+ {"name":"get_saved_parlay","description":"Get the saved parlay with the odds and the time they were seen (and the latest re-check).",
+  "input_schema":{"type":"object","properties":{}}},
+ {"name":"watch_parlay","description":"Keep checking the saved parlay's odds every 30 minutes and tell the user when they move. hours = how long (default 6, or until the first game).",
+  "input_schema":{"type":"object","properties":{"hours":{"type":"integer"}}}},
+ {"name":"stop_watching_parlay","description":"Stop checking the parlay odds.","input_schema":{"type":"object","properties":{}}},
  {"name":"look_up","description":"Search the web for an answer: game info (unlock costs, tiers, items, e.g. for Rob Run on Steam), restaurant menus and nutrition, prices, hours, facts. Ask one full, specific question.",
   "input_schema":{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}},
  {"name":"remember","description":"Save a fact the user wants you to remember for future requests (e.g. 'my brother-in-law is Mike, his email is ...').",
@@ -539,6 +552,10 @@ class Agent(
                 }
                 "look_up" -> return out.put("content", Web.lookUp(svc, a.getString("question")))
                 "find_odds" -> return out.put("content", Web.odds(svc, a.getString("question")))
+                "save_parlay" -> return out.put("content", Parlay.save(svc, a.getString("legs")))
+                "get_saved_parlay" -> return out.put("content", Parlay.saved(svc))
+                "watch_parlay" -> return out.put("content", Parlay.watch(svc, a.optInt("hours", 6)))
+                "stop_watching_parlay" -> return out.put("content", Parlay.stop(svc))
                 "unlock_phone" -> return out.put("content",
                     if (Unlock.ask(svc, { ui.announce(it) })) "Unlocked. " + settledScreen()
                     else "The phone wasn't unlocked. Tell the user in one short sentence that you need " +

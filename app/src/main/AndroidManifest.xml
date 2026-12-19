@@ -84,6 +84,10 @@
             android:name=".ReminderReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".ParlayReceiver"
+            android:exported="false" />
+
         <service
             android:name=".VoiceService"
             android:exported="false"
