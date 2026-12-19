@@ -80,21 +80,32 @@ object Watch {
 
 /** Looks things up on the web (game unlock costs, restaurant menus, prices, facts). */
 object Web {
-    fun lookUp(c: Context, question: String): String {
+    /** Current betting odds from several sportsbooks plus Polymarket, for building parlays. */
+    fun odds(c: Context, question: String): String = lookUp(c, question,
+        "You are a sports odds researcher. Today is ${java.time.LocalDate.now()}. Search the web for " +
+        "the CURRENT lines for what's asked: moneyline, spread and total where relevant, from as many " +
+        "books as you can find (DraftKings, FanDuel, BetMGM, Caesars, ESPN Bet, Fanatics, bet365, " +
+        "odds comparison sites) and the Polymarket price in cents if listed. For each game give: " +
+        "teams, start time, each book's American odds, the BEST available price per side and where, " +
+        "and any key injury news. Say when lines couldn't be found. Plain text, compact, no tables.",
+        model = "claude-sonnet-5-5", maxTokens = 2500, maxUses = 10)
+
+    fun lookUp(c: Context, question: String, system: String? = null, model: String = "claude-haiku-5-5",
+               maxTokens: Int = 1200, maxUses: Int = 5): String {
         val key = Prefs.cleanKey(Prefs.of(c).getString(Prefs.KEY, "").orEmpty())
         if (key.isBlank()) return "No API key."
         val conn = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
         return try {
             conn.requestMethod = "POST"; conn.doOutput = true
-            conn.connectTimeout = 20000; conn.readTimeout = 90000
+            conn.connectTimeout = 20000; conn.readTimeout = 180000
             conn.setRequestProperty("content-type", "application/json")
             conn.setRequestProperty("x-api-key", key)
             conn.setRequestProperty("anthropic-version", "2023-06-01")
-            val body = JSONObject().put("model", "claude-haiku-5-5").put("max_tokens", 1200)
-                .put("system", "Search the web and answer precisely with exact numbers, names and " +
-                    "costs. Be brief: a few sentences or a short list. Today is ${java.time.LocalDate.now()}.")
+            val body = JSONObject().put("model", model).put("max_tokens", maxTokens)
+                .put("system", system ?: ("Search the web and answer precisely with exact numbers, names and " +
+                    "costs. Be brief: a few sentences or a short list. Today is ${java.time.LocalDate.now()}."))
                 .put("tools", JSONArray().put(JSONObject().put("type", "web_search_20250305")
-                    .put("name", "web_search").put("max_uses", 5)))
+                    .put("name", "web_search").put("max_uses", maxUses)))
                 .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", question)))
             conn.outputStream.use { it.write(body.toString().toByteArray()) }
             val code = conn.responseCode

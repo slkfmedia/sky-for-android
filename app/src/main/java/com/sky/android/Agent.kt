@@ -23,6 +23,14 @@ screen mainly as a text list of what's on it (buttons, text, text boxes, each wi
 point) and control it with tools. Coordinates from that list and from screenshots are the same.
 - Your replies are read out loud: plain sentences only, no asterisks, bold, headings,
   bullet points, tables or emoji.
+- Parlays and bets ("make me a parlay", "best NFL parlay", "a multi-sport parlay for
+  Polymarket"): call find_odds (several times if it spans sports), then pick 2-4 legs with the
+  best value, not just the biggest favourites, using the best price found for each. Say each leg
+  in one short line (team or pick, odds, where that price is), then the combined odds and what
+  $10 would pay. For Polymarket, multiply the leg prices to get the combo price (e.g. 60c x 55c =
+  33c, so $10 pays about $30). Remind them in a few words that odds move and nothing is a sure
+  thing. Don't place a bet or open an app unless they ask; if they ask you to place it in the
+  Polymarket app, build the combo there and use confirm_payment before the final tap.
 - SPEED MATTERS MOST. The screen list comes with the request and again automatically after
   every batch of actions, so you rarely need read_screen. Only take a screenshot when the list
   isn't enough (pictures, video, games, colours, a nearly empty list or a black screen).
@@ -150,6 +158,8 @@ private const val TOOLS_JSON = """[
   "input_schema":{"type":"object","properties":{"who":{"type":"string"}},"required":["who"]}},
  {"name":"set_voice","description":"Change Sky's voice. Choices: Sky (default), KITT-style, Smooth guy, Deep movie trailer, Fast rapper, Laid-back, British gent, Aussie mate, Sweet, Sultry, Fierce, Cheerful, British lady, Aussie lady.",
   "input_schema":{"type":"object","properties":{"voice":{"type":"string"}},"required":["voice"]}},
+ {"name":"find_odds","description":"Get CURRENT betting lines for games or a sport/date (e.g. 'all NFL games this Sunday', 'Chiefs vs Bills tonight') from many sportsbooks plus Polymarket, with the best price per side. Use before suggesting any parlay or bet.",
+  "input_schema":{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}},
  {"name":"look_up","description":"Search the web for an answer: game info (unlock costs, tiers, items, e.g. for Rob Run on Steam), restaurant menus and nutrition, prices, hours, facts. Ask one full, specific question.",
   "input_schema":{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}},
  {"name":"remember","description":"Save a fact the user wants you to remember for future requests (e.g. 'my brother-in-law is Mike, his email is ...').",
@@ -184,7 +194,8 @@ class Agent(
             if (longest > MAX_EDGE) longest.toFloat() / MAX_EDGE else 1f
         }
     private val link = svc.link
-    private val model = if (Prefs.of(svc).getBoolean(Prefs.SMART, false)) SMART_MODEL else FAST_MODEL
+    private var model = if (Prefs.of(svc).getBoolean(Prefs.SMART, false)) SMART_MODEL else FAST_MODEL
+    private var maxTokens = 800
     private val tools = JSONArray(TOOLS_JSON).also {
         if (!remote && link != null) it.put(JSONObject(USE_PC_JSON))
     }
@@ -210,6 +221,11 @@ class Agent(
     }
 
     fun run(request: String): Pair<String, Boolean> {
+        // Betting research needs careful maths: use the smarter model with room to explain.
+        if (Regex("parlay|\\bodds\\b|\\bbets?\\b|betting|spread|moneyline|over.?under|polymarket|kalshi|sportsbook|\\bcombo",
+                RegexOption.IGNORE_CASE).containsMatchIn(request)) {
+            model = SMART_MODEL; maxTokens = 2000
+        }
         var last = ""
         Prefs.of(svc).edit().remove(Prefs.LAST_ERROR).apply()
         return try {
@@ -368,7 +384,7 @@ class Agent(
             conn.setRequestProperty("anthropic-version", "2023-06-01")
             val body = JSONObject()
                 .put("model", model)
-                .put("max_tokens", 800)
+                .put("max_tokens", maxTokens)
                 .put("system", JSONArray().put(JSONObject().put("type", "text").put("text", system)
                     .put("cache_control", JSONObject().put("type", "ephemeral"))))
                 .put("tools", cachedTools)
@@ -439,6 +455,7 @@ class Agent(
             "unlock_phone" -> "Waiting for you to unlock"
             "use_pc" -> "Asking your PC"
             "look_up" -> "Looking it up"
+            "find_odds" -> "Checking the odds"
             "tap_text" -> "Tapping"
             "confirm_payment" -> "Checking with you"
             "send_email" -> "Sending email"
@@ -521,6 +538,7 @@ class Agent(
                     return out.put("content", "Switched to ${p.name}. (She already said hello; just say Done.)")
                 }
                 "look_up" -> return out.put("content", Web.lookUp(svc, a.getString("question")))
+                "find_odds" -> return out.put("content", Web.odds(svc, a.getString("question")))
                 "unlock_phone" -> return out.put("content",
                     if (Unlock.ask(svc, { ui.announce(it) })) "Unlocked. " + settledScreen()
                     else "The phone wasn't unlocked. Tell the user in one short sentence that you need " +
