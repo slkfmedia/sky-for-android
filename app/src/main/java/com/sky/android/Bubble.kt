@@ -854,7 +854,19 @@ class Bubble(private val svc: SkyService) {
         return name.isNotEmpty() && name.split(" ").size <= 3
     }
 
-    private fun say(text: String) {
+    /** Strip formatting marks (**bold**, # headings, bullets, `code`, links) before speaking. */
+    private fun plainSpeech(text: String): String {
+        var t = text.replace(Regex("```.*?```", RegexOption.DOT_MATCHES_ALL), " ")
+        t = t.replace(Regex("\\[([^\\]]+)\\]\\([^)]+\\)"), "$1")
+        t = t.replace(Regex("https?://\\S+"), "the link")
+        t = t.replace(Regex("(?m)^\\s{0,3}(#{1,6}|[-*\u2022]|\\d+[.)])\\s+"), "")
+        t = t.replace(Regex("[*_`#~>|]+"), "")
+        t = t.replace(Regex("\\s*\\n\\s*"), ". ").replace(Regex("\\.\\s*\\."), ".")
+        return t.replace(Regex("\\s{2,}"), " ").trim()
+    }
+
+    private fun say(raw: String) {
+        val text = plainSpeech(raw)
         speaking = true
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "sky")
         // safety net so listening always comes back, even if the voice never reports "done"
